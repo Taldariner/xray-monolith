@@ -195,7 +195,7 @@ PROTECT_API void CRenderDevice::Create()
 	}
 
 	SetWindowLongPtr(m_hWnd, GWL_STYLE, style);
-	SetWindowPos(m_hWnd, HWND_TOP, monX, monY, w, h, SWP_FRAMECHANGED);
+	SetWindowPos(m_hWnd, HWND_TOP, monX, monY, w, h, SWP_FRAMECHANGED | (IsBackgroundMode() ? SWP_NOZORDER | SWP_NOACTIVATE : 0));
 
 	Statistic = xr_new<CStats>();
 #ifdef DEBUG
