@@ -804,7 +804,8 @@ void CHW::Reset(HWND hwnd)
     if (!bWindowed)
     {
         ShowWindow(hwnd, SW_SHOWNORMAL);
-        SetForegroundWindow(hwnd);
+        if (!IsBackgroundMode())
+            SetForegroundWindow(hwnd);
     }
 
     m_pSwapChain->SetFullscreenState(!bWindowed, bWindowed ? NULL : m_pOutput);
@@ -1243,13 +1244,23 @@ void CHW::updateWindowProps(HWND m_hWnd)
                 (monW + res_width) / 2,
                 (monH + res_height) / 2);
 
-			SetWindowPos(m_hWnd,
-                HWND_NOTOPMOST,
-                monX + m_rcWindowBounds.left,
-                monY + m_rcWindowBounds.top,
-                (m_rcWindowBounds.right - m_rcWindowBounds.left),
-                (m_rcWindowBounds.bottom - m_rcWindowBounds.top),
-                SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_DRAWFRAME);
+			if (IsBackgroundMode())
+			{
+				// left of the virtual screen, bottom of the z order, not activated: off the user's screens
+				const LONG w = m_rcWindowBounds.right - m_rcWindowBounds.left, h = m_rcWindowBounds.bottom - m_rcWindowBounds.top;
+				SetWindowPos(m_hWnd, HWND_BOTTOM, GetSystemMetrics(SM_XVIRTUALSCREEN) - w - 100, GetSystemMetrics(SM_YVIRTUALSCREEN), w, h,
+					SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_DRAWFRAME | SWP_NOACTIVATE);
+			}
+			else
+			{
+				SetWindowPos(m_hWnd,
+					HWND_NOTOPMOST,
+					monX + m_rcWindowBounds.left,
+					monY + m_rcWindowBounds.top,
+					(m_rcWindowBounds.right - m_rcWindowBounds.left),
+					(m_rcWindowBounds.bottom - m_rcWindowBounds.top),
+					SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_DRAWFRAME);
+			}
         }
 	}
 	else
@@ -1258,6 +1269,8 @@ void CHW::updateWindowProps(HWND m_hWnd)
     }
 
     ShowCursor(FALSE);
+    if (IsBackgroundMode())
+        return;
     SetForegroundWindow(m_hWnd);
     RECT winRect;
     GetClientRect(m_hWnd, &winRect);
