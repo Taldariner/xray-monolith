@@ -56,6 +56,10 @@ public:
 	virtual void _BCL RemoveSeqFrame(pureFrame* f) = 0;
 };
 
+// -background: for automated runs (test scripts, tools) next to the user's own work. The engine never takes the focus,
+// never clips the cursor and keeps its window off screen and not topmost.
+ENGINE_API bool IsBackgroundMode();
+
 class ENGINE_API CRenderDeviceData
 {
 public:

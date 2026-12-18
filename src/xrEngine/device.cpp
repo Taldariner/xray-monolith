@@ -37,6 +37,13 @@
 #pragma comment( lib, "d3dx9.lib" )
 
 ENGINE_API CRenderDevice Device;
+
+bool IsBackgroundMode()
+{
+	static const bool background = strstr(Core.Params, "-background") != nullptr;
+	return background;
+}
+
 ENGINE_API CLoadScreenRenderer load_screen_renderer;
 
 
@@ -737,7 +744,8 @@ void CRenderDevice::Run()
 	// Message cycle
 	seqAppStart.Process(rp_AppStart);
 	m_pRender->ClearTarget();
-	SetForegroundWindow(m_hWnd);
+	if (!IsBackgroundMode())
+		SetForegroundWindow(m_hWnd);
 	message_loop();
 	seqAppEnd.Process(rp_AppEnd);
 	// Stop Balance-Thread
@@ -911,7 +919,8 @@ void CRenderDevice::OnWM_Activate(WPARAM wParam, LPARAM lParam)
 					RECT winRect;
 					GetClientRect(m_hWnd, &winRect);
 					MapWindowPoints(m_hWnd, nullptr, reinterpret_cast<LPPOINT>(&winRect), 2);
-					ClipCursor(&winRect);
+					if (!IsBackgroundMode())
+						ClipCursor(&winRect);
 				}
 				pInput->OnAppActivate();
 			}
@@ -945,7 +954,8 @@ void CRenderDevice::OnWM_Activate(WPARAM wParam, LPARAM lParam)
 				RECT winRect;
 				GetClientRect(m_hWnd, &winRect);
 				MapWindowPoints(m_hWnd, nullptr, reinterpret_cast<LPPOINT>(&winRect), 2);
-				ClipCursor(&winRect);
+				if (!IsBackgroundMode())
+					ClipCursor(&winRect);
 			}
 #endif // #ifndef DEDICATED_SERVER
 		}
