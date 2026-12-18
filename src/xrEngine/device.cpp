@@ -47,7 +47,7 @@ ENGINE_API CRenderDevice Device;
 
 bool IsBackgroundMode()
 {
-	static const bool background = strstr(Core.Params, "-background") != nullptr;
+	static const bool background = strstr(GetCommandLineA(), "-background") != nullptr;
 	return background;
 }
 
