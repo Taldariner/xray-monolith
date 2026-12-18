@@ -9,7 +9,7 @@ run-name: >-
 
 on:
   push:
-    branches: [ "all-in-one-vs2022-wpo", "dev", "dev-mt" ]
+    branches: [ "all-in-one-vs2022-wpo", "dev", "dev-mt", "radiance" ]
   pull_request:
     branches: [ "dev", "dev-mt" ]
     types: [opened, synchronize, reopened]
