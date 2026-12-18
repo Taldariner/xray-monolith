@@ -9,7 +9,7 @@ run-name: >-
 
 on:
   push:
-    branches: [ "main", "dev" ]
+    branches: [ "main", "dev", "radiance-dev" ]
   pull_request:
     branches: [ "dev" ]
     types: [opened, synchronize, reopened]
@@ -171,13 +171,13 @@ jobs:
         
   build_mt:
     needs: prepare
-    if: needs.prepare.outputs.base == 'dev' || needs.prepare.outputs.base == 'main'
+    if: needs.prepare.outputs.base == 'dev' || needs.prepare.outputs.base == 'main' || needs.prepare.outputs.base == 'radiance-dev'
     name: build-mt-job
     runs-on: windows-2025-vs2026
 
     strategy:
       matrix:
-        buildconf: ["DX11", "DX10", "DX9", "DX8", "DX11-AVX", "DX10-AVX", "DX9-AVX", "DX8-AVX"]
+        buildconf: ["DX11", "DX11-AVX"] # fork build: Screen Space Shaders is DX11 only
 
     steps:
     - name: Configure Pagefile
