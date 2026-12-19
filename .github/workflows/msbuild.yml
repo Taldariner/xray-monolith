@@ -196,6 +196,7 @@ jobs:
       with:
         ref: ${{ needs.prepare.outputs.ref }}
         persist-credentials: false
+        lfs: true
       
     - name: Init submodules
       uses: snickerbockers/submodules-init@v4
@@ -290,6 +291,7 @@ jobs:
       with:
         ref: ${{ needs.prepare.outputs.base == 'all-in-one-vs2022-wpo' && 'all-in-one-vs2022-wpo-mt' || needs.prepare.outputs.ref }}
         persist-credentials: false
+        lfs: true
 
     - name: Init submodules
       uses: snickerbockers/submodules-init@v4
