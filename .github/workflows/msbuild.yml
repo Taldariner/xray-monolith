@@ -176,7 +176,7 @@ jobs:
 
     strategy:
       matrix:
-        buildconf: ["DX11", "DX10", "DX9", "DX8", "DX11-AVX", "DX10-AVX", "DX9-AVX", "DX8-AVX"]
+        buildconf: ["DX11", "DX11-AVX"] # radiance: SSS supports DX11 only
 
     steps:
     - name: Configure Pagefile
@@ -270,7 +270,7 @@ jobs:
 
     strategy:
       matrix:
-        buildconf: ["DX11", "DX10", "DX9", "DX8", "DX11-AVX", "DX10-AVX", "DX9-AVX", "DX8-AVX"]
+        buildconf: ["DX11", "DX11-AVX"] # radiance: SSS supports DX11 only
 
     steps:
     - name: Configure Pagefile
