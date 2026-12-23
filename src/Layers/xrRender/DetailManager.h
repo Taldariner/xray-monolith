@@ -58,9 +58,20 @@ const int		dm_cache_size = dm_cache_line * dm_cache_line;
 const float		dm_fade = float(2 * dm_size) - .5f;
 #endif
 
+#ifdef USE_DX11
+class DetailGPU;
+#endif
 
 class ECORE_API CDetailManager
 {
+#ifdef USE_DX11
+	friend class DetailGPU;
+
+	// GPU grass (r__grass_gpu, DetailManager_GPU.h): made the first time it is on
+	DetailGPU* m_gpu = nullptr;
+	bool m_gpu_active = false; // this frame (StartGPU)
+#endif
+
 public:
 
 	float fade_distance = 99999;
@@ -260,6 +271,9 @@ public:
 	void hw_Load_Shaders();
 	void hw_Unload();
 	void hw_Render(light* L = nullptr);
+#ifdef USE_DX11
+	static void hw_set_benders();
+#endif
 
 #if defined(USE_DX11)
 	xr_map<u32, ID3D11ShaderResourceView*> detailSRV_map;
@@ -298,6 +312,13 @@ public:
 	xr_atomic_u32 m_frame_rendered;
 	xrCriticalSection m_mt_calc_guard;
 	void __stdcall MT_CALC();
+
+#ifdef USE_DX11
+	// Render thread: once the camera and HOM of the frame are known; after the opaque geometry, before the grass; after the sun
+	void StartGPU();
+	void CullGPU();
+	void SunCascadesGPU(bool sun);
+#endif
 
 	CDetailManager();
 	virtual ~CDetailManager();

@@ -10,6 +10,7 @@ public:
     ref_geom hw_Geom;
     ID3DVertexBuffer* hw_VB;
     ID3DIndexBuffer* hw_IB;
+    ref_shader shader_gpu; // GPU grass (DetailManager_GPU.h): details_gpu with the texture of the model
 #endif
 
 	void Load(IReader* S);

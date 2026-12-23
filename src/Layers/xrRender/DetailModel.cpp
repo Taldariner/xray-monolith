@@ -42,6 +42,7 @@ void CDetail::Unload()
 #if defined(USE_DX11)
 	_RELEASE(hw_VB);
 	_RELEASE(hw_IB);
+	shader_gpu.destroy();
 	hw_Geom.destroy();
 #endif
 }
@@ -111,6 +112,12 @@ void CDetail::Load(IReader* S)
 	S->r_stringZ(fnS, sizeof(fnS));
 	S->r_stringZ(fnT, sizeof(fnT));
 	shader.create(fnS, fnT);
+#if defined(USE_DX11)
+	string_path fnGPU;
+	strconcat(sizeof(fnGPU), fnGPU, RImplementation.getShaderPath(), "details_gpu.s");
+	if (FS.exist("$game_shaders$", fnGPU))
+		shader_gpu.create("details_gpu", fnT);
+#endif
 
 	// Params
 	m_Flags.assign(S->r_u32());

@@ -1,5 +1,8 @@
 #include "stdafx.h"
 #include "../xrRender/DetailManager.h"
+#ifdef USE_DX11
+#include "../xrRender/DetailManager_GPU.h"
+#endif
 
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -129,6 +132,16 @@ void CDetailManager::hw_Render(light* L)
 	PROF_EVENT("CDetailManager::hw_Render", PROF_CAT(Rendering));
 	PROF_TAG("Grass render phase", static_cast<u32>(RImplementation.phase));
 	PROF_TAG("Grass local light", static_cast<u32>(L != nullptr));
+#ifdef USE_DX11
+	if (m_gpu_active)
+	{
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_xform_world(Fidentity);
+		m_gpu->Render(L);
+		RCache.set_CullMode(CULL_CCW);
+		return;
+	}
+#endif
 	// Render-prepare
 	//	Update timer
 	//	Can't use Device.fTimeDelta since it is smoothed! Don't know why, but smoothed value looks more choppy!
@@ -209,6 +222,37 @@ void CDetailManager::hw_Render(light* L)
 
 	RCache.set_CullMode(CULL_CCW);
 }
+
+#ifdef USE_DX11
+void CDetailManager::hw_set_benders()
+{
+	static shared_str strPos("benders_pos");
+	static shared_str strGrassSetup("benders_setup");
+
+	const IGame_Persistent::grass_data& GData = g_pGamePersistent->grass_shader_data;
+	const int BendersQty = _min(16, ps_ssfx_grass_interactive.y + 1);
+
+	RCache.set_c(strGrassSetup, ps_ssfx_int_grass_params_1);
+
+	Fvector4* c_grass = nullptr;
+	RCache.get_ConstantDirect(strPos, 32 * sizeof(Fvector4), (void**)&c_grass, 0, 0);
+	if (!c_grass)
+		return;
+
+	// Add Player?
+	if (ps_ssfx_grass_interactive.x > 0)
+		c_grass[0].set(Device.vCameraPosition.x, Device.vCameraPosition.y, Device.vCameraPosition.z, -1);
+	else
+		c_grass[0].set(0, 0, 0, 0);
+	c_grass[16].set(0.0f, -99.0f, 0.0f, 1.0f);
+
+	for (int Bend = 1; Bend < BendersQty; Bend++)
+	{
+		c_grass[Bend].set(GData.pos[Bend].x, GData.pos[Bend].y, GData.pos[Bend].z, GData.radius_curr[Bend]);
+		c_grass[Bend + 16].set(GData.dir[Bend].x, GData.dir[Bend].y, GData.dir[Bend].z, GData.str[Bend]);
+	}
+}
+#endif
 
 void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave, const Fvector4& wind, 
 									const Fvector4& prev_wave, const Fvector4& prev_wind, u32 var_id, u32 lod_id, light* L)
@@ -292,27 +336,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
     if (ps_ssfx_grass_interactive.y > 0)
     {
         PROF_EVENT("Grass bender constants", PROF_CAT(Rendering));
-        RCache.set_c(strGrassSetup, ps_ssfx_int_grass_params_1);
-
-        Fvector4* c_grass;
-        {
-            void* GrassData;
-            RCache.get_ConstantDirect(strPos, BendersQty * sizeof(Fvector4) * 2, &GrassData, 0, 0);
-            c_grass = (Fvector4*)GrassData;
-        }
-        VERIFY(c_grass);
-
-        if (c_grass)
-        {
-            c_grass[0].set(player_pos);
-            c_grass[16].set(0.0f, -99.0f, 0.0f, 1.0f);
-
-            for (int Bend = 1; Bend < BendersQty; Bend++)
-            {
-                c_grass[Bend].set(GData.pos[Bend].x, GData.pos[Bend].y, GData.pos[Bend].z, GData.radius_curr[Bend]);
-                c_grass[Bend + 16].set(GData.dir[Bend].x, GData.dir[Bend].y, GData.dir[Bend].z, GData.str[Bend]);
-            }
-        }
+        hw_set_benders();
 
         Fvector4* c_prev_grass;
         {

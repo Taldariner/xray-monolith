@@ -6,6 +6,9 @@
 #pragma hdrstop
 
 #include "DetailManager.h"
+#ifdef USE_DX11
+#include "DetailManager_GPU.h"
+#endif
 #include "cl_intersect.h"
 
 #include "../../xrCore/profiler.h"
@@ -276,6 +279,10 @@ void CDetailManager::Unload()
 	if (I != Device.seqParallelRender.end())
 		Device.seqParallelRender.erase(I);
 
+#ifdef USE_DX11
+	xr_delete(m_gpu);
+	m_gpu_active = false;
+#endif
 	hw_Unload();
 
 	for (DetailIt it = objects.begin(); it != objects.end(); it++)
@@ -547,6 +554,10 @@ void __stdcall CDetailManager::MT_CALC()
 #endif
 
 	xrCriticalSectionGuard guard(m_mt_calc_guard);
+#ifdef USE_DX11
+	if (m_gpu_active)
+		return;
+#endif
 	const u32 current_frame = RDEVICE.dwFrame;
     const u32 frame_calc = m_frame_calc;
 	const u32 frame_rendered = m_frame_rendered.load(std::memory_order_acquire);
@@ -567,6 +578,39 @@ void __stdcall CDetailManager::MT_CALC()
 		m_frame_calc = current_frame;
 	}
 }
+
+#ifdef USE_DX11
+void CDetailManager::StartGPU()
+{
+	const bool on = ps_r__grass_gpu && dtSlots && psDeviceFlags.is(rsDetails) && !RImplementation.o.dx10_msaa;
+	if (on && !m_gpu)
+		m_gpu = xr_new<DetailGPU>(*this);
+	const bool active = on && m_gpu->ok();
+	if (active != m_gpu_active)
+	{
+		xrCriticalSectionGuard guard(m_mt_calc_guard);
+		m_gpu_active = active;
+		// Not cleared by the CPU grass any more
+		for (vis_list& list : m_visibles)
+			for (VisibleSlotList& vis : list)
+				vis.clear_not_free();
+	}
+	if (active)
+		m_gpu->Start();
+}
+
+void CDetailManager::CullGPU()
+{
+	if (m_gpu_active)
+		m_gpu->Cull();
+}
+
+void CDetailManager::SunCascadesGPU(bool sun)
+{
+	if (m_gpu_active)
+		m_gpu->SunCascades(sun);
+}
+#endif
 
 void CDetailManager::details_clear()
 {

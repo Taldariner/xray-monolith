@@ -142,6 +142,7 @@ void CRender::Render()
 	// HOM
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
     HOM.MT_RENDER();
+	if (Details) Details->StartGPU();
 
 	Target->phase_scene_prepare();
 
@@ -233,6 +234,7 @@ void CRender::Render()
 	//******* Main render :: PART-1 (second)
 	{
 		PIX_EVENT_C(DEFER_PART1_SPLIT, dx10_marker_gbuffer);
+		if (Details) Details->CullGPU();
 		// level
 		Target->phase_scene_begin();
 //		GMBase.r_dsgraph_capture_hud();
@@ -352,6 +354,7 @@ void CRender::Render()
 		Target->increment_light_marker();
 		Target->accum_direct_blend();
 	}
+	if (Details) Details->SunCascadesGPU(bSUN);
 
 	phase = PHASE_NORMAL;
 
