@@ -400,9 +400,11 @@ BOOL R_constant_table::parse(void* _desc, u32 destination)
 
 				// The register of the buffer (the index, when not listed in register order)
 				u32 slot = iBuf;
+#ifdef USE_DX11
 				D3D_SHADER_INPUT_BIND_DESC BindDesc;
 				if (SUCCEEDED(pReflection->GetResourceBindingDescByName(BufDesc.Name, &BindDesc)))
 					slot = BindDesc.BindPoint;
+#endif
 
 				//	Encode buffer index into destination
 				u32 updatedDest = destination;
