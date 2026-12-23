@@ -148,7 +148,7 @@ v2p_grass_gpu main(v_grass_gpu v)
 #endif
 	prev += pos - waved;
 
-	const float hemi = float(v.b_data.x & 15) * (1.0 / 15.0);
+	const float hemi = max(float(v.b_data.x & 15) * (1.0 / 15.0), 0.05); // as deffer_grass.vs
 	const float sun = float((v.b_data.x >> 4) & 1) * 0.5;
 
 	// The terrain normal; the still models: from their shape
@@ -157,12 +157,15 @@ v2p_grass_gpu main(v_grass_gpu v)
 	O = (v2p_grass_gpu)0;
 	O.tcdh = float4(v.tc, hemi, sun);
 	O.position = float4(mul(m_WV, float4(pos, 1)).xyz, hemi);
-	O.M1 = float3(0, 0, N.x);
-	O.M2 = float3(0, 0, N.y);
-	O.M3 = float3(0, 0, N.z);
+	// Opaque: the blades thin out instead. The heading of the blade (xy), its angle and lean: for deffer_grass.ps of the mods that light by them
+	const float2 heading = normalize(X.xz);
+	const float phi = atan2(heading.y, heading.x);
+	O.M1 = float3(1, 0, N.x);
+	O.M2 = float3(heading, N.y);
+	O.M3 = float3(phi, 2.5 + 0.5 * sin(phi * 3.0), N.z);
 
-	// Free - Alpha - Color Hash - Height
-	O.sss_extra = float4(0, 1, hash12(floor((pos.xz + X.xx * wide * 2.0f) * ssfx_floravariation.y)), H);
+	// Free - Free - Color Hash - Height
+	O.sss_extra = float4(0, 0, hash12(floor((P.xz + X.xx * wide * 2.0f) * ssfx_floravariation.y)), H);
 
 	// Values to calc motion vectors
 	O.hpos = mul(m_WVP, float4(pos, 1));

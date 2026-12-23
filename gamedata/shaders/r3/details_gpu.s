@@ -1,7 +1,7 @@
 -- GPU grass (r__grass_gpu 1): details_blend.normal of Screen Space Shaders with the VS that reads the blade pool (deffer_grass_gpu.vs), its PS
 -- the same: the look of the grass, and of the shader mods that replace it
 function normal (shader, t_base, t_second, t_detail)
-	shader:begin ("deffer_grass_gpu", "deffer_intancing_grass")
+	shader:begin ("deffer_grass_gpu", "deffer_grass")
 	: fog (false)
 	shader:dx10stencil (true, cmp_func.always,
 						255, 127,
