@@ -26,8 +26,8 @@ public:
     static constexpr u32 cluster_pages = cluster_ranks / page_blades;
     static constexpr u32 block_side = 8; // clusters per side of a block (64 m), culled first
     static constexpr u32 max_types = 64; // the last id is "no model" (DetailSlot_v3::ID_Empty)
-    // The lists, in groups of one per detail model: the view, the sun shadows
-    static constexpr u32 shadow_lists = 1, list_groups = 2;
+    // The lists, in groups of one per detail model: the view, the cards of the view, the sun shadows
+    static constexpr u32 card_lists = 1, shadow_lists = 2, list_groups = 3;
     static constexpr u32 max_lists = list_groups * max_types;
     static constexpr u32 max_slot_tris = 1024;
     static constexpr u32 max_gen_tris = 131072; // per frame
@@ -36,6 +36,9 @@ public:
     static constexpr u32 args_stride = 5 * sizeof(u32);
     static constexpr u32 tile_size = 16; // grass_gpu.h GG_TILE
     static constexpr u32 depth_element = 4; // details_gpu.s l_special: the shadow maps
+    // A blade of an upright model (CreateCards) smaller than this on the screen (the larger of its height and width, in pixels) is drawn as
+    // a card: one quad facing the camera (deffer_grass_gpu.vs)
+    static constexpr float card_pixels = 12.f;
 
     // The page record of the cull: first rank and the lists it goes to
     static constexpr u32 page_view = 1u << 31, page_shadow = 1u << 30;
@@ -223,7 +226,12 @@ private:
 
     ref_cs m_cs_gen, m_cs_cull, m_cs_tiles;
 
+    // The cards: a quad per detail model (4 vertices from 4 * model), its texture across it; drawn beyond m_card_d
+    ID3D11Buffer* m_card_vb{};
+    ID3D11Buffer* m_card_ib{};
     ref_declaration m_decl; // decl_gpu
+    float m_card_d[max_types]{}; // the distance for a scale of 1 (Calc)
+    u64 m_upright{}; // the models a card stands for (CreateCards), a bit each
 
     void Calc();
     void Prepare();
@@ -232,6 +240,7 @@ private:
 
     float FillGain() const { return 1.f + 4.f * m_gen_fill; } // grass_gpu.h gg_fill
     void FillHoles();
+    bool CreateCards();
     void LoadClusters();
     bool CreateResources();
     bool GrowPool(u32 pages); // Calc: a bigger pool, the old one kept for the copy

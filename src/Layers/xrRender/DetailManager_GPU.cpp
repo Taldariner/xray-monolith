@@ -4,11 +4,12 @@
 #include "dxRenderDeviceRender.h"
 #include "../../xrEngine/GameMtlLib.h"
 #include "../../xrEngine/IGame_Persistent.h"
+extern Fvector4 ps_ssfx_floravariation; // TEST
 
 namespace
 {
-// The vertices of a model (stream 0) and the blade from the list (stream 1, per instance: grass_gpu.h GG_INSTANCE); the
-// class of the instance stream and its integer words are set on the declaration (CreateResources): D3D9 declarations have neither
+// The vertices of a model or of the cards (stream 0) and the blade from the list (stream 1, per instance: grass_gpu.h GG_INSTANCE); the
+// class of the instance stream and its integer words are set on the declaration (CreateCards): D3D9 declarations have neither
 D3DVERTEXELEMENT9 decl_gpu[]{
     {0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
     {0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
@@ -120,6 +121,13 @@ float distance_to_box(const Fvector& P, const Fbox& B)
     const float dy = std::max({B.min.y - P.y, 0.f, P.y - B.max.y});
     const float dz = std::max({B.min.z - P.z, 0.f, P.z - B.max.z});
     return _sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// The farthest point of a box, squared
+float distance_to_far_sqr(const Fvector& P, const Fbox& B)
+{
+    const float dx = std::max(P.x - B.min.x, B.max.x - P.x), dy = std::max(P.y - B.min.y, B.max.y - P.y), dz = std::max(P.z - B.min.z, B.max.z - P.z);
+    return dx * dx + dy * dy + dz * dz;
 }
 
 // The reach of a blade of the largest scale from its axis
@@ -243,7 +251,7 @@ DetailGPU::DetailGPU(CDetailManager& dm)
     }
 
     m_lists = list_groups * u32(m_dm.objects.size());
-    if (!CreateResources() || !EnsureList(65536) || !EnsurePages(4096))
+    if (!CreateResources() || !CreateCards() || !EnsureList(65536) || !EnsurePages(4096))
     {
         Msg("! [%s] the GPU resources failed: the CPU grass", __FUNCTION__);
         return;
@@ -289,6 +297,8 @@ DetailGPU::~DetailGPU()
     _RELEASE(m_tiles_srv);
     _RELEASE(m_tiles_uav);
     _RELEASE(m_tiles);
+    _RELEASE(m_card_vb);
+    _RELEASE(m_card_ib);
     _RELEASE(m_pages_srv);
     _RELEASE(m_pages);
     _RELEASE(m_slots_in_srv);
@@ -302,9 +312,16 @@ bool DetailGPU::CreateResources()
     if (!GrowPool(pool_pages_start))
         return false;
 
-    // The indirect args with no instances (Cull: the first instance of each list, then the instance counts): the index count of each model
-    for (u32 l = 0; l < m_lists; ++l)
-        m_args_cpu[l * 5] = m_dm.objects[l % m_dm.objects.size()]->number_indices;
+    // The indirect args with no instances (Cull: the first instance of each list, then the instance counts): the index count of each model;
+    // a card is a quad, its 4 vertices from 4 * model
+    const u32 types = u32(m_dm.objects.size());
+    for (u32 t = 0; t < types; ++t)
+    {
+        for (u32 g = 0; g < list_groups; ++g)
+            m_args_cpu[(g * types + t) * 5] = m_dm.objects[t]->number_indices;
+        m_args_cpu[(card_lists * types + t) * 5] = 6;
+        m_args_cpu[(card_lists * types + t) * 5 + 3] = 4 * t;
+    }
     constexpr u32 args_misc = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     m_args = create_buffer(m_lists * args_stride, D3D11_BIND_UNORDERED_ACCESS, D3D11_USAGE_DEFAULT, args_misc, 0, "grass args");
     m_args_uav = create_uav(m_args, m_lists * args_stride / sizeof(u32), true);
@@ -315,6 +332,55 @@ bool DetailGPU::CreateResources()
     m_tris_in = create_buffer(max_gen_tris * sizeof(TriIn), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(TriIn), "grass tris");
     m_tris_in_srv = create_srv(m_tris_in, max_gen_tris);
 
+    return m_args_uav && m_slots_in_srv && m_tris_in_srv;
+}
+
+bool DetailGPU::CreateCards()
+{
+    Vertex vertices[max_types * 4]{};
+    for (u32 t = 0; t < m_dm.objects.size(); ++t)
+    {
+        const CDetail& object = *m_dm.objects[t];
+        const Fbox& bb = object.bv_bb;
+        float u0 = 1.f, u1 = 0.f, v0 = 1.f, v1 = 0.f, v_top{}, y_top = -flt_max;
+        for (u32 v = 0; v < object.number_vertices; ++v)
+        {
+            const auto& vertex = object.vertices[v];
+            u0 = std::min(u0, vertex.u);
+            u1 = std::max(u1, vertex.u);
+            v0 = std::min(v0, vertex.v);
+            v1 = std::max(v1, vertex.v);
+            if (vertex.P.y > y_top)
+            {
+                y_top = vertex.P.y;
+                v_top = vertex.v;
+            }
+        }
+        // The top of the texture where the model is the highest
+        const bool flip = v_top - v0 > v1 - v_top;
+        const float vt = flip ? v1 : v0, vb = flip ? v0 : v1;
+        const float w = 0.5f * std::max(bb.max.x - bb.min.x, bb.max.z - bb.min.z);
+        // A card is upright: it stands for a model with a face closer to vertical than to horizontal, not for the flat ground cover
+        for (u32 i = 0; i < object.number_indices; i += 3)
+        {
+            Fvector n;
+            n.mknormal_non_normalized(object.vertices[object.indices[i]].P, object.vertices[object.indices[i + 1]].P, object.vertices[object.indices[i + 2]].P);
+            if (_sqr(n.y) < _sqr(n.x) + _sqr(n.z))
+                m_upright |= u64(1) << t;
+        }
+        Vertex* q = vertices + t * 4;
+        q[0] = {-w, bb.max.y, 0.f, 0.f, u0, vt};
+        q[1] = {w, bb.max.y, 0.f, 0.f, u1, vt};
+        q[2] = {-w, bb.min.y, 0.f, 0.f, u0, vb};
+        q[3] = {w, bb.min.y, 0.f, 0.f, u1, vb};
+    }
+    constexpr u16 indices[6]{0, 1, 2, 2, 1, 3};
+
+    m_card_vb = create_buffer(sizeof vertices, D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, 0, 0, "grass card vertices", vertices);
+    m_card_ib = create_buffer(sizeof indices, D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, 0, 0, "grass card indices", indices);
+    if (!m_card_vb || !m_card_ib)
+        return false;
+
     m_decl = DEV->_CreateDecl(decl_gpu);
     for (const u32 e : {2u, 3u})
     {
@@ -323,8 +389,7 @@ bool DetailGPU::CreateResources()
         d.InstanceDataStepRate = 1;
     }
     m_decl->dx10_dcl_code[3].Format = DXGI_FORMAT_R32G32_UINT;
-
-    return m_args_uav && m_slots_in_srv && m_tris_in_srv;
+    return true;
 }
 
 // The pool grows (from the worker thread, before any pass of the frame records a draw): the new pages are free, the old pool is copied
@@ -883,13 +948,19 @@ void DetailGPU::Calc()
     m_radius = R;
     m_fade_inv = 1.f / (radius_fade * R);
 
-    // The clusters in the view: a blade reaches past the edge of its cluster
+    // The card distance of a model: a blade of scale 1 card_pixels large on the screen; the flat ones (CreateCards) have no cards
+    const float px = ps_ssfx_floravariation.w > 0.f ? ps_ssfx_floravariation.w * 100.f : card_pixels; // TEST
+    const float pixels_per_m = m_project._22 * 0.5f * float(Device.Target_Height) / px;
     float reach{};
     for (u32 t = 0; t < m_dm.objects.size(); ++t)
     {
         const CDetail& object = *m_dm.objects[t];
+        const Fbox& bb = object.bv_bb;
+        const float size = std::max({bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z});
+        m_card_d[t] = (m_upright >> t) & 1 ? size * pixels_per_m : flt_max;
         reach = std::max(reach, blade_radius(object) * object.m_fMaxScale * 0.9f * ps_current_detail_height);
     }
+    // The clusters in the view: a blade reaches past the edge of its cluster
     for (int i = 0; i < view.p_count; ++i)
         view.planes[i].d -= reach;
 
@@ -1043,12 +1114,18 @@ void DetailGPU::Calc()
             m_vis_pages.push_back(p * page_blades | (p < view_pages ? page_view : 0) | (p < shadow_pages ? page_shadow : 0));
         }
 
+        // The nearest point of the cluster and its farthest against the card distance of its largest and smallest blades
+        const float d_far = _sqrt(distance_to_far_sqr(m_eye, C.box));
         const float* share = &m_shares[C.share_first];
         for (u64 m = C.types; m; m &= m - 1)
         {
             const u32 t = lowest_bit(m);
             const float n = *share++ * float(page_blades);
-            blades[t] += n * float(view_pages);
+            const CDetail& object = *m_dm.objects[t];
+            if (v.d <= m_card_d[t] * object.m_fMaxScale * 0.9f * ps_current_detail_height)
+                blades[t] += n * float(view_pages);
+            if (d_far > m_card_d[t] * object.m_fMinScale * 0.5f * ps_current_detail_height)
+                blades[card_lists * types + t] += n * float(view_pages);
             blades[shadow_lists * types + t] += n * float(shadow_pages);
         }
     }
@@ -1192,6 +1269,7 @@ void DetailGPU::Cull()
     RCache.set_c_bytes(RCache.get_c("gg_shadow_box"), m_shadow_box, sizeof m_shadow_box);
     RCache.set_c_bytes(RCache.get_c("gg_types"), types, sizeof types);
     RCache.set_c_bytes(RCache.get_c("gg_lists"), lists, m_lists * sizeof lists[0]);
+    RCache.set_c_bytes(RCache.get_c("gg_cards"), m_card_d, sizeof m_card_d);
     RCache.Compute(pages_n, 1, 1);
     unbind_cs();
 }
@@ -1222,7 +1300,7 @@ void DetailGPU::Render(light* L)
 
     PIX_EVENT(GRASS_RENDER);
 
-    // The sun shadows: their own lists (in the cascade); the view and the lights: the view lists
+    // The sun shadows: their own lists (in the cascade); the view and the lights: the view lists, then the cards
     const bool shadows = RImplementation.phase == CRender::PHASE_SMAP, sun = shadows && !L;
 
     // The view: the G-buffer by the alpha test, one pass (a depth pass first costs a second pass of the geometry and of the same pixels,
@@ -1233,9 +1311,11 @@ void DetailGPU::Render(light* L)
     constexpr u32 stride = instance_size, offset = 0;
     HW.pContext->IASetVertexBuffers(1, 1, &m_list, &stride, &offset); // the engine binds stream 0 only
 
-    for (u32 t = 0; t < types; ++t)
+    for (u32 i = 0; i < (sun ? 1 : 2) * types; ++i)
     {
-        const u32 list = (sun ? shadow_lists : 0) * types + t;
+        const u32 t = i % types, group = i / types; // the view, then the cards
+        const bool cards = !sun && group == card_lists;
+        const u32 list = (sun ? shadow_lists : group) * types + t;
         CDetail& object = *m_dm.objects[t];
         const bool still = object.m_Flags.is(DO_NO_WAVING);
         if (!m_type_count[list] || (shadows && still)) // as the CPU grass: no shadows of the still models
@@ -1260,11 +1340,11 @@ void DetailGPU::Render(light* L)
             }
         }
 
-        RCache.set_c(c_draw, still ? 1.f : 0.f, sun ? 0.f : 1.f / std::max(m_near, 1.f),
+        RCache.set_c(c_draw, float((still ? 1 : 0) | (cards ? 2 : 0)), sun ? 0.f : 1.f / std::max(m_near, 1.f),
                      object.m_fMaxScale * 0.9f * ps_current_detail_height, 0.f);
         RCache.set_Format(&*m_decl);
-        RCache.set_Vertices(object.hw_VB, sizeof(Vertex));
-        RCache.set_Indices(object.hw_IB);
+        RCache.set_Vertices(cards ? m_card_vb : object.hw_VB, sizeof(Vertex));
+        RCache.set_Indices(cards ? m_card_ib : object.hw_IB);
         RCache.RenderIndirect(m_args, list * args_stride);
     }
 }

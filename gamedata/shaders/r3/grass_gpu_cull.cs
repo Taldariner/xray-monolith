@@ -3,14 +3,14 @@
 //   Density: a blade is drawn while its rank fraction is below the threshold at its distance: the near fraction up to D0, then
 //   (D0 / d)^2, to 0 at the radius. Near its own threshold (of the curve without the near cap, so the blades within D0 keep their size)
 //   a blade shrinks to 0: blades never pop.
-//   Lists: the view (pages of the clusters in the frustum, the blades in it and not behind the geometry drawn so far: grass_gpu_tiles.cs)
-//   and the sun shadows (pages of the clusters in the last cascade
+//   Lists: the view (pages of the clusters in the frustum, the blades in it and not behind the geometry drawn so far: grass_gpu_tiles.cs;
+//   beyond the card distance of their detail model in the list of its cards) and the sun shadows (pages of the clusters in the last cascade
 //   with grass, seen or not): all of them, to 0 towards the cascade edges, so they never pop either.
 
 #include "grass_gpu.h"
 
-// DetailGPU::list_groups: the lists in groups of one per detail model: the view, the sun shadows
-#define GG_LIST_GROUPS 2
+// DetailGPU::list_groups: the lists in groups of one per detail model: the view, its cards, the sun shadows
+#define GG_LIST_GROUPS 3
 
 cbuffer grass_gpu_cull
 {
@@ -25,6 +25,7 @@ cbuffer grass_gpu_cull
     float4 gg_shadow_box[2]; // x, y of the last cascade with grass over the fade width: dot(.xyz, p) + .w
     float4 gg_types[64]; // per detail model: bounding sphere centre height, radius (with the sway), scale at random 0, at random 1 (with r__detail_height)
     int4 gg_lists[GG_LIST_GROUPS * 64]; // base, capacity, -, -
+    float4 gg_cards[16]; // per detail model the distance of its cards (smaller than DetailGPU::card_pixels on the screen) at a scale of 1, 4 per entry
 }
 
 StructuredBuffer<gg_blade> gg_pool : register(t0);
@@ -127,7 +128,8 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
 
     const bool shadow = size_shadow > 0;
 
-    const uint view_list = type, shadow_list = types + type;
+    const uint view_list = (d > gg_cards[type >> 2][type & 3] * scale_rnd ? types : 0) + type;
+    const uint shadow_list = 2 * types + type;
 
     uint local_view = 0, local_shadow = 0;
     if (view)

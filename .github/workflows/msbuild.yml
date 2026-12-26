@@ -9,7 +9,7 @@ run-name: >-
 
 on:
   push:
-    branches: [ "main", "dev", "gpu-grass" ]
+    branches: [ "main", "dev", "gpu-grass", "gpu-grass-cards" ]
   pull_request:
     branches: [ "dev" ]
     types: [opened, synchronize, reopened]
