@@ -3,21 +3,25 @@
 //   Density: a blade is drawn while its rank fraction is below the threshold at its distance: the near fraction up to D0, then
 //   (D0 / d)^2, to 0 at the radius. Near its own threshold (of the curve without the near cap, so the blades within D0 keep their size)
 //   a blade shrinks to 0: blades never pop.
-//   Lists: the view (pages of the clusters in the frustum, the blades in it and not behind the geometry drawn so far: grass_gpu_tiles.cs)
-//   and the sun shadows (pages of the clusters in the last cascade
-//   with grass, seen or not): all of them, to 0 towards the cascade edges, so they never pop either.
+//   Petals: a blade is a bunch of separate quads. Far away the sight runs along the ground through many of them, one hiding another: of
+//   the petals only so many are kept as leave DetailGPU::petal_layers of them along the sight. The more layers (a dense, far, level
+//   field), the fewer are kept, one at least; a sparse one, a slope facing the camera or a model lying on the ground keeps all. The last
+//   petal kept narrows to nothing (deffer_grass_gpu.vs): nothing pops, and the ground does not show through.
+//   Lists: the view (pages of the clusters in the frustum, the blades in it and not behind the geometry drawn so far: grass_gpu_tiles.cs;
+//   the ones of a few petals in the far list, from the other end of the same room) and the sun shadows (pages of the clusters in the last
+//   cascade with grass, seen or not): all of them, to 0 towards the cascade edges, so they never pop either.
 
 #include "grass_gpu.h"
 
-// DetailGPU::list_groups: the lists in groups of one per detail model: the view, the sun shadows
-#define GG_LIST_GROUPS 2
+// DetailGPU::list_groups: the lists in groups of one per detail model: the view, its blades of a few petals, the sun shadows
+#define GG_LIST_GROUPS 3
 
 cbuffer grass_gpu_cull
 {
     float4 gg_eye; // camera position, detail models
     float4 gg_planes[6]; // view frustum: outside where dot(n, p) + d > r
     float4 gg_thin; // rank fraction drawn near, it times the near distance^2 (DetailGPU::Threshold), radius, 1 / fade width at the radius
-    float4 gg_cull_misc; // plane count, 1 / shrink width (fraction of the threshold), 1 / the near distance, -
+    float4 gg_cull_misc; // plane count, 1 / shrink width (fraction of the threshold), 1 / the near distance, petals along the sight
     float4x4 gg_vp; // the view-projection of the frame
     float4 gg_occ; // the screen in tiles (the last ones may be partial), the last tile in x, in y
     float4 gg_occ_depth; // tiles per unit of x / z, of y / z; the depth at z: .z + .w / z
@@ -25,6 +29,8 @@ cbuffer grass_gpu_cull
     float4 gg_shadow_box[2]; // x, y of the last cascade with grass over the fade width: dot(.xyz, p) + .w
     float4 gg_types[64]; // per detail model: bounding sphere centre height, radius (with the sway), scale at random 0, at random 1 (with r__detail_height)
     int4 gg_lists[GG_LIST_GROUPS * 64]; // base, capacity, -, -
+    float4 gg_petals[64]; // per detail model: the petal area of a typical blade from the side in a full field (m2 per m2 of ground), the
+                          // fraction of the petals in the first one, in the ones of the far list of 255 (DetailGPU::CreatePetals), -
 }
 
 StructuredBuffer<gg_blade> gg_pool : register(t0);
@@ -42,15 +48,15 @@ uint gg_size(const float T, const float r)
     return r < gg_thin.x ? (uint)round(saturate((T - r) / T * gg_cull_misc.y) * 1023.0) : 0;
 }
 
-// A blade into a list within its capacity: hemi and yaw packed, its scale times its size
-void gg_put(const uint list, const uint slot, const float3 pos, const uint hemi_yaw, const uint normal, const float scale, const uint size)
+// A blade into a list within its capacity (the far one from its end): hemi, yaw and petals packed, its scale times its size
+void gg_put(const uint list, const bool from_end, const uint slot, const float3 pos, const uint packed, const uint normal, const float scale, const uint size)
 {
     const uint2 l = gg_lists[list].xy;
     if (slot < l.y)
     {
-        const uint at = (l.x + slot) * GG_INSTANCE;
+        const uint at = (from_end ? l.x + l.y - 1 - slot : l.x + slot) * GG_INSTANCE;
         gg_list.Store3(at, asuint(pos));
-        gg_list.Store2(at + 12, uint2(hemi_yaw | ((uint)round(scale * float(size) * (16383.0 / 1023.0)) << 18), normal));
+        gg_list.Store2(at + 12, uint2(packed | ((uint)round(scale * float(size)) << 22), normal));
     }
 }
 
@@ -74,16 +80,23 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
     const float d2 = dot(to, to), d = sqrt(d2);
 
     // The thresholds at the distance: (near / d)^2 to 0 at the radius; the shadows also to 0 at the cascade edges
-    uint size_q = 0, size_shadow = 0;
+    uint size_q = 0, size_shadow = 0, petals = 255; // of 255
     if (type != GG_TYPE_NONE)
     {
         const float r = (float((page.y & GG_PAGE_RANK) + tid) + 0.5) * (1.0 / GG_RANKS);
         const float fade = saturate((gg_thin.z - d) * gg_thin.w);
-        size_q = gg_size(gg_thin.y * fade / max(d2, 0.0001), r);
+        const float T = gg_thin.y * fade / max(d2, 0.0001);
+
+        // The petals along the sight with all of them: per m2 of ground over the sine of the angle to it
+        const float4 P = gg_petals[type];
+        const float field = min(T / gg_thin.x, 1.0) * gg_blade_density(b) * P.x * clamp(d * gg_cull_misc.z, 1.0, GG_WIDEN);
+        const float keep = gg_cull_misc.w * max(-dot(to, gg_unpack_normal(b.b)), 0.0) / max(field * d, 0.0001);
+        petals = (uint)ceil(clamp(keep, P.y, 1.0) * 255.0);
+        size_q = gg_size(T, r);
         if (page.y & GG_PAGE_SHADOW)
         {
-            const float4 P = float4(b.pos, 1);
-            const float edge = max(abs(dot(gg_shadow_box[0], P)), abs(dot(gg_shadow_box[1], P)));
+            const float4 at = float4(b.pos, 1);
+            const float edge = max(abs(dot(gg_shadow_box[0], at)), abs(dot(gg_shadow_box[1], at)));
             size_shadow = gg_size(gg_shadow.y * fade * saturate(gg_shadow.x - edge), r);
         }
     }
@@ -127,7 +140,8 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
 
     const bool shadow = size_shadow > 0;
 
-    const uint view_list = type, shadow_list = types + type;
+    const bool few = petals <= (uint)gg_petals[type].z;
+    const uint view_list = few ? types + type : type, shadow_list = 2 * types + type;
 
     uint local_view = 0, local_shadow = 0;
     if (view)
@@ -138,13 +152,17 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
 
     for (uint l = tid; l < lists; l += GG_PAGE)
         if (gs_count[l])
+        {
             gg_args.InterlockedAdd(l * 20 + 4, gs_count[l], gs_first[l]);
+            if (l >= types && l < 2 * types) // the far list grows down: its first instance
+                gg_args.InterlockedAdd(l * 20 + 16, 0u - gs_count[l]);
+        }
     GroupMemoryBarrierWithGroupSync();
 
-    const uint hemi_yaw = ((b.a >> 6) & 255) | ((b.a >> 22) << 8);
+    const uint hemi_yaw = ((b.a >> 6) & 31) | ((b.a >> 23) << 5);
     const float scale_frac = scale_rnd / max(tp.w, 1e-6);
     if (view)
-        gg_put(view_list, gs_first[view_list] + local_view, b.pos, hemi_yaw, b.b, scale_frac, size_q);
+        gg_put(view_list, few, gs_first[view_list] + local_view, b.pos, hemi_yaw | (petals << 14), b.b, scale_frac, size_q);
     if (shadow)
-        gg_put(shadow_list, gs_first[shadow_list] + local_shadow, b.pos, hemi_yaw, b.b, scale_frac, size_shadow);
+        gg_put(shadow_list, false, gs_first[shadow_list] + local_shadow, b.pos, hemi_yaw | (255 << 14), b.b, scale_frac, size_shadow);
 }

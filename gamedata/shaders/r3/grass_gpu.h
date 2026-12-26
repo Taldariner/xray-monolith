@@ -20,7 +20,7 @@
 struct gg_blade
 {
     float3 pos; // the ground point
-    uint a; // detail model [0, 6), hemi [6, 10) and sun [10] of the slot, scale random [14, 22), yaw [22, 32)
+    uint a; // detail model [0, 6), hemi [6, 10) and sun [10] of the slot, density of the grass [11, 14), scale random [14, 22), yaw [22, 32)
     uint b; // ground normal, octahedral around +y, 16:16
 };
 
@@ -59,6 +59,7 @@ float3 gg_unpack_normal(const uint p)
 
 uint gg_blade_type(const gg_blade b) { return b.a & 63; }
 float gg_blade_scale(const gg_blade b) { return float((b.a >> 14) & 255) / 255.0; }
+float gg_blade_density(const gg_blade b) { return (float((b.a >> 11) & 7) + 0.5) / 8.0; }
 
 // r__grass_gpu_fill: the level's density d of a grass model times g = 1 + 4 fill (the engine's constant), up to 1: a slot of the usual
 // 0.2 is full at fill 1, the falloff the level paints towards a road or a building stays a falloff. The still models (DO_NO_WAVING:
@@ -66,8 +67,8 @@ float gg_blade_scale(const gg_blade b) { return float((b.a >> 14) & 255) / 255.0
 float gg_fill(const float d, const float g, const float4 still, const uint type) { return ((uint)still[type >> 4] >> (type & 15)) & 1 ? d : saturate(d * g); }
 
 // A visible blade in a list (grass_gpu_cull.cs), an instance of deffer_grass_gpu.vs (DetailGPU::instance_size): the ground point; hemi
-// [0, 4), sun [4], yaw [8, 18), scale [18, 32) (the random scale times the size near the density threshold, a fraction of the model's largest); the
-// ground normal
+// [0, 4), sun [4], yaw [5, 14), the kept fraction of its petals [14, 22), scale [22, 32) (the random scale times the size near the density
+// threshold, a fraction of the model's largest); the ground normal
 #define GG_INSTANCE 20 // bytes
 
 // The page record of the cull: first rank [0, 14), the lists it goes to (DetailGPU::page_view, page_shadow)

@@ -26,8 +26,9 @@ public:
     static constexpr u32 cluster_pages = cluster_ranks / page_blades;
     static constexpr u32 block_side = 8; // clusters per side of a block (64 m), culled first
     static constexpr u32 max_types = 64; // the last id is "no model" (DetailSlot_v3::ID_Empty)
-    // The lists, in groups of one per detail model: the view, the sun shadows
-    static constexpr u32 shadow_lists = 1, list_groups = 2;
+    // The lists, in groups of one per detail model: the view, its blades of a few petals (CreatePetals; the same room as the view's,
+    // from the end), the sun shadows
+    static constexpr u32 far_lists = 1, shadow_lists = 2, list_groups = 3;
     static constexpr u32 max_lists = list_groups * max_types;
     static constexpr u32 max_slot_tris = 1024;
     static constexpr u32 max_gen_tris = 131072; // per frame
@@ -36,6 +37,10 @@ public:
     static constexpr u32 args_stride = 5 * sizeof(u32);
     static constexpr u32 tile_size = 16; // grass_gpu.h GG_TILE
     static constexpr u32 depth_element = 4; // details_gpu.s l_special: the shadow maps
+
+    // The petals (their area over the ground's) kept along the sight, grass_gpu_cull.cs: about 6 layers of grass, a petal covers 0.06 of its
+    // area among the others (tools/grass_petals: 24 models of a level with their texture); 0.3% of the ground shows through
+    static constexpr float petal_layers = 100.f;
 
     // The page record of the cull: first rank and the lists it goes to
     static constexpr u32 page_view = 1u << 31, page_shadow = 1u << 30;
@@ -223,7 +228,11 @@ private:
 
     ref_cs m_cs_gen, m_cs_cull, m_cs_tiles;
 
+    // The detail models by petals (CreatePetals)
+    ID3D11Buffer* m_vb{};
+    ID3D11Buffer* m_ib{};
     ref_declaration m_decl; // decl_gpu
+    Fvector4 m_petals[max_types]{}; // the area of the petals from the side at a scale of 1, the fraction of it in the first one, in the ones of the far list, -
 
     void Calc();
     void Prepare();
@@ -232,6 +241,7 @@ private:
 
     float FillGain() const { return 1.f + 4.f * m_gen_fill; } // grass_gpu.h gg_fill
     void FillHoles();
+    bool CreatePetals();
     void LoadClusters();
     bool CreateResources();
     bool GrowPool(u32 pages); // Calc: a bigger pool, the old one kept for the copy

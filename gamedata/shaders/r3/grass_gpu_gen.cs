@@ -74,7 +74,7 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
     const uint pal[4] = {s.raw.z & 0xFFFF, s.raw.z >> 16, s.raw.w & 0xFFFF, s.raw.w >> 16};
 
     uint type = GG_TYPE_NONE;
-    float chosen = 0;
+    float chosen = 0, total = 0; // the density of all of them: the threshold is one
     const float r_density = gg_rand(seed);
 
     [unroll]
@@ -83,6 +83,8 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
         const float4 a = float4(pal[i] & 15, (pal[i] >> 4) & 15, (pal[i] >> 8) & 15, (pal[i] >> 12) & 15) * (1.0 / 15.0);
         const float density = gg_fill(lerp(lerp(a.x, a.y, f.x), lerp(a.z, a.w, f.x), f.y), gg_gen_job.w, gg_still, ids[i]);
         const float r_pick = gg_rand(seed);
+        if (ids[i] != GG_TYPE_NONE)
+            total = max(total, density);
         if (ids[i] != GG_TYPE_NONE && r_density < density)
         {
             chosen += 1.0;
@@ -135,7 +137,7 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
             const uint yaw = (uint)(gg_rand(seed) * 1023.99);
 
             blade.pos = float3(C.x, y, C.z);
-            blade.a = type | (hemi << 6) | (scale << 14) | (yaw << 22);
+            blade.a = type | (hemi << 6) | ((uint)(total * 7.99) << 11) | (scale << 14) | (yaw << 22);
             blade.b = gg_pack_normal(n);
         }
     }

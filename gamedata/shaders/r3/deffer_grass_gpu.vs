@@ -29,10 +29,11 @@ cbuffer grass_gpu_draw
 
 struct v_grass_gpu
 {
-	float4 pos : POSITION; // the vertex of the model, height fraction
+	float4 pos : POSITION; // the vertex of the model; the fraction of the petals before its own (DetailGPU::CreatePetals)
 	float2 tc : TEXCOORD0;
+	float4 petal : TEXCOORD1; // across its petal from the middle to the vertex; 1 / the fraction of the petal
 	float3 b_pos : COLOR0; // the instance (GG_INSTANCE): the ground point
-	uint2 b_data : COLOR1; // hemi, sun, yaw, scale (of gg_draw.z); the ground normal
+	uint2 b_data : COLOR1; // hemi, sun, yaw, petals kept, scale (of gg_draw.z); the ground normal
 };
 
 // The shadow maps (deffer_grass_gpu_depth.vs) need where the blade is only
@@ -86,7 +87,11 @@ void bend(inout float3 pos, float H)
 
 v2p_grass_gpu main(v_grass_gpu v)
 {
-	float scale = gg_draw.z * float(v.b_data.x >> 18) * (1.0 / 16383.0);
+	float scale = gg_draw.z * float(v.b_data.x >> 22) * (1.0 / 1023.0);
+
+	// The petals past the kept fraction are narrowed to nothing, the last one kept to its part of it
+	const float kept = float((v.b_data.x >> 14) & 255) * (1.0 / 255.0);
+	const float3 shape = v.pos.xyz + v.petal.xyz * (saturate((kept - v.pos.w) * v.petal.w) - 1.0);
 
 	// The shadows of a light: the fade of CDetailManager::hw_Render_dump; out of its range a point, nothing drawn
 	if (gg_light.w > 0)
@@ -102,14 +107,14 @@ v2p_grass_gpu main(v_grass_gpu v)
 	const float3 T0 = abs(J.x) >= abs(J.y) ? float3(-J.z, 0, J.x) * rsqrt(J.x * J.x + J.z * J.z) : float3(0, J.z, -J.y) * rsqrt(J.y * J.y + J.z * J.z);
 	const float3 B0 = cross(T0, J);
 	float s, c;
-	sincos(float((v.b_data.x >> 8) & 1023) * (6.28318530 / 1024.0), s, c);
+	sincos(float((v.b_data.x >> 5) & 511) * (6.28318530 / 512.0), s, c);
 	const float3 X = c * T0 - s * B0;
 	const float3 Z = s * T0 + c * B0;
 	// Beyond the near distance a blade stands for (d / near)^2 cells: wider as d / near (GG_WIDEN), the cover does not fade with the thinning
 	const float wide = scale * clamp(length(to_eye) * gg_draw.y, 1.0, GG_WIDEN);
 
-	const float3 local = X * (v.pos.x * wide) + J * (v.pos.y * scale) + Z * (v.pos.z * wide);
-	const float H = v.pos.y * scale; // height of vertex (scaled)
+	const float3 local = X * (shape.x * wide) + J * (shape.y * scale) + Z * (shape.z * wide);
+	const float H = shape.y * scale; // height of vertex (scaled)
 	const float3 P = v.b_pos + local;
 	float3 pos = P;
 

@@ -12,13 +12,18 @@ namespace
 D3DVERTEXELEMENT9 decl_gpu[]{
     {0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
     {0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+    {0, 24, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
     {1, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
     {1, 12, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 1},
     D3DDECL_END(),
 };
-struct Vertex // stream 0: vertHW of DetailModel.cpp
+struct Vertex // stream 0: deffer_grass_gpu.vs v_grass_gpu
 {
-    float x, y, z, frac, u, v;
+    Fvector P;
+    float before; // the fraction of the petals before its own
+    float u, v;
+    Fvector across; // its petal: from the middle to the vertex
+    float share_inv; // 1 / the fraction of the petal
 };
 constexpr u32 pool_pages_start = 8192; // 0.5 M blades, 10 MB; then sized by FitPool, up to DetailGPU::max_pool_pages
 constexpr float shrink_width = 0.3f; // fraction of the density threshold over which a blade shrinks to 0
@@ -243,7 +248,7 @@ DetailGPU::DetailGPU(CDetailManager& dm)
     }
 
     m_lists = list_groups * u32(m_dm.objects.size());
-    if (!CreateResources() || !EnsureList(65536) || !EnsurePages(4096))
+    if (!CreateResources() || !CreatePetals() || !EnsureList(65536) || !EnsurePages(4096))
     {
         Msg("! [%s] the GPU resources failed: the CPU grass", __FUNCTION__);
         return;
@@ -289,6 +294,8 @@ DetailGPU::~DetailGPU()
     _RELEASE(m_tiles_srv);
     _RELEASE(m_tiles_uav);
     _RELEASE(m_tiles);
+    _RELEASE(m_vb);
+    _RELEASE(m_ib);
     _RELEASE(m_pages_srv);
     _RELEASE(m_pages);
     _RELEASE(m_slots_in_srv);
@@ -302,9 +309,6 @@ bool DetailGPU::CreateResources()
     if (!GrowPool(pool_pages_start))
         return false;
 
-    // The indirect args with no instances (Cull: the first instance of each list, then the instance counts): the index count of each model
-    for (u32 l = 0; l < m_lists; ++l)
-        m_args_cpu[l * 5] = m_dm.objects[l % m_dm.objects.size()]->number_indices;
     constexpr u32 args_misc = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     m_args = create_buffer(m_lists * args_stride, D3D11_BIND_UNORDERED_ACCESS, D3D11_USAGE_DEFAULT, args_misc, 0, "grass args");
     m_args_uav = create_uav(m_args, m_lists * args_stride / sizeof(u32), true);
@@ -316,15 +320,128 @@ bool DetailGPU::CreateResources()
     m_tris_in_srv = create_srv(m_tris_in, max_gen_tris);
 
     m_decl = DEV->_CreateDecl(decl_gpu);
-    for (const u32 e : {2u, 3u})
+    for (const u32 e : {3u, 4u})
     {
         D3D11_INPUT_ELEMENT_DESC& d = m_decl->dx10_dcl_code[e];
         d.InputSlotClass = D3D11_INPUT_PER_INSTANCE_DATA;
         d.InstanceDataStepRate = 1;
     }
-    m_decl->dx10_dcl_code[3].Format = DXGI_FORMAT_R32G32_UINT;
+    m_decl->dx10_dcl_code[4].Format = DXGI_FORMAT_R32G32_UINT;
 
     return m_args_uav && m_slots_in_srv && m_tris_in_srv;
+}
+
+// The detail models by petals: the separate quads (or strips) they are made of, in the order the far blades keep them: the largest first,
+// then the ones least parallel to them. A model in the far list is its first petals only, a quarter of them
+bool DetailGPU::CreatePetals()
+{
+    struct Petal
+    {
+        float area{};
+        Fvector normal{}, across{}; // of its triangles; the horizontal axis in it
+        xr_vector<u16> indices;
+    };
+    xr_vector<Vertex> vertices;
+    xr_vector<u16> indices;
+
+    const u32 types = u32(m_dm.objects.size());
+    for (u32 t = 0; t < types; ++t)
+    {
+        const CDetail& object = *m_dm.objects[t];
+        const auto* V = object.vertices;
+
+        // The petal of a vertex: the lowest vertex it is joined to by triangles or by the same place
+        xr_vector<u16> petal_of(object.number_vertices);
+        for (u32 v = 0; v < object.number_vertices; ++v)
+            petal_of[v] = u16(std::find_if(V, V + v, [&](const auto& w) { return w.P.similar(V[v].P) && w.u == V[v].u && w.v == V[v].v; }) - V);
+        const auto join = [&](const u16 a, const u16 b) { std::replace(petal_of.begin(), petal_of.end(), std::max(a, b), std::min(a, b)); };
+        for (u32 i = 0; i < object.number_indices; i += 3)
+            for (const u32 k : {1u, 2u})
+                join(petal_of[object.indices[i]], petal_of[object.indices[i + k]]);
+
+        xr_map<u16, Petal> petals;
+        float area{};
+        for (u32 i = 0; i < object.number_indices; i += 3)
+        {
+            const u16* I = object.indices + i;
+            Petal& p = petals[petal_of[I[0]]];
+            Fvector n;
+            n.mknormal_non_normalized(V[I[0]].P, V[I[1]].P, V[I[2]].P);
+            p.area += n.magnitude() * 0.5f;
+            area += n.magnitude() * 0.5f;
+            p.normal.mad(n, p.normal.dotproduct(n) < 0.f ? -1.f : 1.f);
+            p.indices.insert(p.indices.end(), I, I + 3);
+        }
+        for (auto& [first, p] : petals)
+        {
+            p.across.set(p.normal.z, 0.f, -p.normal.x);
+            if (p.across.square_magnitude() > EPS_S * p.normal.square_magnitude())
+                p.across.normalize();
+            else
+                p.across.set(1.f, 0.f, 0.f);
+        }
+
+        const u32 base_vertex = vertices.size(), base_index = indices.size(), petals_n = petals.size(), far_n = (petals_n + 3) / 4;
+        for (u32 v = 0; v < object.number_vertices; ++v)
+            vertices.push_back({V[v].P, 0.f, V[v].u, V[v].v, {}, 0.f});
+
+        float before{}, side{}; // the area seen from the side: none of a petal lying on the ground
+        u32 far_indices{};
+        xr_vector<Fvector> chosen;
+        for (u32 n = 0; n < petals_n; ++n)
+        {
+            const auto rank = [&](const Petal& p) {
+                float turn = 1.f;
+                for (const Fvector& c : chosen)
+                    turn = std::min(turn, std::abs(c.x * p.across.z - c.z * p.across.x) + 0.05f);
+                return p.area * turn;
+            };
+            const auto it = std::max_element(petals.begin(), petals.end(), [&](const auto& a, const auto& b) { return rank(a.second) < rank(b.second); });
+            const Petal& p = it->second;
+
+            float lo = flt_max, hi = -flt_max;
+            for (const u16 v : p.indices)
+            {
+                lo = std::min(lo, V[v].P.dotproduct(p.across));
+                hi = std::max(hi, V[v].P.dotproduct(p.across));
+            }
+            const float share = std::max(p.area / area, EPS);
+            side += _sqrt(_sqr(p.normal.x) + _sqr(p.normal.z)) * 0.5f;
+            for (const u16 v : p.indices)
+            {
+                Vertex& d = vertices[base_vertex + v];
+                d.before = before;
+                d.across.mul(p.across, V[v].P.dotproduct(p.across) - (lo + hi) * 0.5f);
+                d.share_inv = 1.f / share;
+            }
+            indices.insert(indices.end(), p.indices.begin(), p.indices.end());
+
+            before += share;
+            if (n == 0)
+                m_petals[t].y = before;
+            if (n + 1 == far_n)
+            {
+                m_petals[t].z = before;
+                far_indices = indices.size() - base_index;
+            }
+            chosen.push_back(p.across);
+            petals.erase(it);
+        }
+        m_petals[t].x = side;
+
+        // The indirect args with no instances (Cull: the first instance of each list, then the instance counts)
+        for (u32 g = 0; g < list_groups; ++g)
+        {
+            u32* args = &m_args_cpu[(g * types + t) * 5];
+            args[0] = g == far_lists ? far_indices : object.number_indices;
+            args[2] = base_index;
+            args[3] = base_vertex;
+        }
+    }
+
+    m_vb = create_buffer(vertices.size() * sizeof(Vertex), D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, 0, 0, "grass vertices", vertices.data());
+    m_ib = create_buffer(indices.size() * sizeof(u16), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, 0, 0, "grass indices", indices.data());
+    return m_vb && m_ib;
 }
 
 // The pool grows (from the worker thread, before any pass of the frame records a draw): the new pages are free, the old pool is copied
@@ -1057,6 +1174,12 @@ void DetailGPU::Calc()
     u32 base{};
     for (u32 l = 0; l < m_lists; ++l)
     {
+        if (l / types == far_lists)
+        {
+            m_type_count[l] = m_type_count[l - types];
+            m_type_base[l] = m_type_base[l - types];
+            continue;
+        }
         m_type_count[l] = blades[l] > 0.f ? u32(blades[l] * 1.02f + 5.f * _sqrt(blades[l])) + 16 : 0;
         m_type_base[l] = base;
         base += m_type_count[l];
@@ -1130,7 +1253,10 @@ void DetailGPU::Cull()
     PIX_EVENT(GRASS_CULL);
 
     for (u32 l = 0; l < m_lists; ++l)
-        m_args_cpu[l * 5 + 4] = m_type_base[l]; // StartInstanceLocation: the first instance of the list
+    {
+        // StartInstanceLocation: the first instance of the list; the far one starts at its end
+        m_args_cpu[l * 5 + 4] = m_type_base[l] + (l / u32(m_dm.objects.size()) == far_lists ? m_type_count[l] : 0);
+    }
     HW.pContext->UpdateSubresource(m_args, 0, nullptr, m_args_cpu, 0, 0);
 
     const u32 width = Device.dwWidth, height = Device.dwHeight;
@@ -1158,13 +1284,16 @@ void DetailGPU::Cull()
 
     upload(m_pages, m_vis_pages);
 
-    Fvector4 types[max_types]{};
+    Fvector4 types[max_types]{}, petals[max_types]{};
     u32 lists[max_lists][4]{};
     for (u32 t = 0; t < m_dm.objects.size(); ++t)
     {
         const CDetail& object = *m_dm.objects[t];
         types[t].set(object.bv_sphere.P.y, blade_radius(object), object.m_fMinScale * 0.5f * ps_current_detail_height,
                      object.m_fMaxScale * 0.9f * ps_current_detail_height);
+        // The petals of a typical blade on every cell of the near density
+        const float cells = m_near_fraction * float(cluster_ranks) / _sqr(cluster_size);
+        petals[t].set(m_petals[t].x * _sqr((types[t].z + types[t].w) * 0.5f) * cells, m_petals[t].y, std::ceil(m_petals[t].z * 255.f), 0.f);
     }
     for (u32 l = 0; l < m_lists; ++l)
     {
@@ -1184,7 +1313,7 @@ void DetailGPU::Cull()
     RCache.set_c("gg_eye", m_eye.x, m_eye.y, m_eye.z, float(m_dm.objects.size()));
     RCache.set_c_bytes(RCache.get_c("gg_planes"), m_planes, sizeof m_planes);
     RCache.set_c("gg_thin", m_near_fraction, m_near_fraction * _sqr(m_near), m_radius, m_fade_inv);
-    RCache.set_c("gg_cull_misc", float(m_planes_n), 1.f / shrink_width, 1.f / std::max(m_near, 1.f), 0.f);
+    RCache.set_c("gg_cull_misc", float(m_planes_n), 1.f / shrink_width, 1.f / std::max(m_near, 1.f), petal_layers);
     RCache.set_c("gg_vp", m_view_project);
     RCache.set_c("gg_occ", float(width) / tile_size, float(height) / tile_size, float(tiles_w - 1), float(tiles_h - 1));
     RCache.set_c("gg_occ_depth", P._11 * 0.5f * float(width) / tile_size, P._22 * 0.5f * float(height) / tile_size, P._33, P._43);
@@ -1192,6 +1321,7 @@ void DetailGPU::Cull()
     RCache.set_c_bytes(RCache.get_c("gg_shadow_box"), m_shadow_box, sizeof m_shadow_box);
     RCache.set_c_bytes(RCache.get_c("gg_types"), types, sizeof types);
     RCache.set_c_bytes(RCache.get_c("gg_lists"), lists, m_lists * sizeof lists[0]);
+    RCache.set_c_bytes(RCache.get_c("gg_petals"), petals, sizeof petals);
     RCache.Compute(pages_n, 1, 1);
     unbind_cs();
 }
@@ -1222,7 +1352,7 @@ void DetailGPU::Render(light* L)
 
     PIX_EVENT(GRASS_RENDER);
 
-    // The sun shadows: their own lists (in the cascade); the view and the lights: the view lists
+    // The sun shadows: their own lists (in the cascade); the view and the lights: the view lists, the full ones and the far
     const bool shadows = RImplementation.phase == CRender::PHASE_SMAP, sun = shadows && !L;
 
     // The view: the G-buffer by the alpha test, one pass (a depth pass first costs a second pass of the geometry and of the same pixels,
@@ -1233,9 +1363,9 @@ void DetailGPU::Render(light* L)
     constexpr u32 stride = instance_size, offset = 0;
     HW.pContext->IASetVertexBuffers(1, 1, &m_list, &stride, &offset); // the engine binds stream 0 only
 
-    for (u32 t = 0; t < types; ++t)
+    for (u32 list = sun ? shadow_lists * types : 0, end = (sun ? list_groups : shadow_lists) * types; list < end; ++list)
     {
-        const u32 list = (sun ? shadow_lists : 0) * types + t;
+        const u32 t = list % types;
         CDetail& object = *m_dm.objects[t];
         const bool still = object.m_Flags.is(DO_NO_WAVING);
         if (!m_type_count[list] || (shadows && still)) // as the CPU grass: no shadows of the still models
@@ -1263,8 +1393,8 @@ void DetailGPU::Render(light* L)
         RCache.set_c(c_draw, still ? 1.f : 0.f, sun ? 0.f : 1.f / std::max(m_near, 1.f),
                      object.m_fMaxScale * 0.9f * ps_current_detail_height, 0.f);
         RCache.set_Format(&*m_decl);
-        RCache.set_Vertices(object.hw_VB, sizeof(Vertex));
-        RCache.set_Indices(object.hw_IB);
+        RCache.set_Vertices(m_vb, sizeof(Vertex));
+        RCache.set_Indices(m_ib);
         RCache.RenderIndirect(m_args, list * args_stride);
     }
 }
