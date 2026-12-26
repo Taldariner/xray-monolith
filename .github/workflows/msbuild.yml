@@ -9,7 +9,7 @@ run-name: >-
 
 on:
   push:
-    branches: [ "main", "dev", "gpu-grass" ]
+    branches: [ "main", "dev", "gpu-grass", "gpu-grass-petals" ]
   pull_request:
     branches: [ "dev" ]
     types: [opened, synchronize, reopened]
@@ -171,7 +171,7 @@ jobs:
         
   build_mt:
     needs: prepare
-    if: needs.prepare.outputs.base == 'dev' || needs.prepare.outputs.base == 'main' || needs.prepare.outputs.base == 'gpu-grass'
+    if: needs.prepare.outputs.base == 'dev' || needs.prepare.outputs.base == 'main' || startsWith(needs.prepare.outputs.base, 'gpu-grass')
     name: build-mt-job
     runs-on: windows-2025-vs2026
 

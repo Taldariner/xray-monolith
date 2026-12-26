@@ -5,6 +5,7 @@
 #include "../../xrEngine/GameMtlLib.h"
 #include "../../xrEngine/IGame_Persistent.h"
 
+extern Fvector4 ps_ssfx_floravariation; // TEST
 namespace
 {
 // The vertices of a model (stream 0) and the blade from the list (stream 1, per instance: grass_gpu.h GG_INSTANCE); the
@@ -1313,7 +1314,7 @@ void DetailGPU::Cull()
     RCache.set_c("gg_eye", m_eye.x, m_eye.y, m_eye.z, float(m_dm.objects.size()));
     RCache.set_c_bytes(RCache.get_c("gg_planes"), m_planes, sizeof m_planes);
     RCache.set_c("gg_thin", m_near_fraction, m_near_fraction * _sqr(m_near), m_radius, m_fade_inv);
-    RCache.set_c("gg_cull_misc", float(m_planes_n), 1.f / shrink_width, 1.f / std::max(m_near, 1.f), petal_layers);
+    RCache.set_c("gg_cull_misc", float(m_planes_n), 1.f / shrink_width, 1.f / std::max(m_near, 1.f), petal_layers * ps_ssfx_floravariation.w * 20.f); // TEST
     RCache.set_c("gg_vp", m_view_project);
     RCache.set_c("gg_occ", float(width) / tile_size, float(height) / tile_size, float(tiles_w - 1), float(tiles_h - 1));
     RCache.set_c("gg_occ_depth", P._11 * 0.5f * float(width) / tile_size, P._22 * 0.5f * float(height) / tile_size, P._33, P._43);
