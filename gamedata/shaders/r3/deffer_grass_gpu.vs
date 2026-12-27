@@ -29,9 +29,9 @@ cbuffer grass_gpu_draw
 
 struct v_grass_gpu
 {
-	float4 pos : POSITION; // the vertex of the model; the fraction of the petals before its own (DetailGPU::CreatePetals)
+	float4 pos : POSITION; // the vertex of the model; the fraction of the petals that open before its own (DetailGPU::CreatePetals)
 	float2 tc : TEXCOORD0;
-	float4 petal : TEXCOORD1; // across its petal from the middle to the vertex; 1 / the fraction of the petal
+	float4 petal : TEXCOORD1; // across its petal from the middle to the vertex; 1 / the fraction of the petals that open with it
 	float2 petal_tc : TEXCOORD2; // the texture along it
 	float3 b_pos : COLOR0; // the instance (GG_INSTANCE): the ground point
 	uint2 b_data : COLOR1; // hemi, sun, yaw, petals kept, scale (of gg_draw.z); the ground normal
@@ -90,8 +90,8 @@ v2p_grass_gpu main(v_grass_gpu v)
 {
 	float scale = gg_draw.z * float(v.b_data.x >> 22) * (1.0 / 1023.0);
 
-	// The petals past the kept fraction are cut to nothing, the last one kept to its part of it around the middle: the texture stays where it
-	// was, the stalks appear one by one and never move
+	// The petals are cut to the kept fraction around their middle, the ones of the far list last: the texture stays where it was, the stalks
+	// appear one by one and never move
 	const float kept = float((v.b_data.x >> 14) & 255) * (1.0 / 255.0);
 	const float cut = saturate((kept - v.pos.w) * v.petal.w) - 1.0;
 	const float3 shape = v.pos.xyz + v.petal.xyz * cut;

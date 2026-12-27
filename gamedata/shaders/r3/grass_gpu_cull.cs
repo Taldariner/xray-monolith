@@ -6,7 +6,7 @@
 //   Petals: a blade is a bunch of separate quads. Far away the sight runs along the ground through many of them, one hiding another: of
 //   the petals only so many are kept as hide the ground: exp(-n) of it is seen through grass that covers it n times, less than a step of
 //   an 8-bit colour from n = ln 255 on. The denser the field and the lower the sight, the fewer are kept, one at least; a sparse one, a
-//   slope facing the camera or a model lying on the ground keeps all. The last petal kept is cut to its part (deffer_grass_gpu.vs):
+//   slope facing the camera or a model lying on the ground keeps all. They are cut stalk by stalk (deffer_grass_gpu.vs):
 //   nothing pops.
 //   Lists: the view (pages of the clusters in the frustum, the blades in it and not behind the geometry drawn so far: grass_gpu_tiles.cs;
 //   the ones of a few petals in the far list, from the other end of the same room) and the sun shadows (pages of the clusters in the last

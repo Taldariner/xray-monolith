@@ -21,10 +21,10 @@ D3DVERTEXELEMENT9 decl_gpu[]{
 struct Vertex // stream 0: deffer_grass_gpu.vs v_grass_gpu
 {
     Fvector P;
-    float before; // the fraction of the petals before its own
+    float before; // the fraction of the petals that open before its own
     float u, v;
     Fvector across; // along its petal from the middle to the vertex
-    float share_inv; // 1 / the fraction of the petal
+    float share_inv; // 1 / the fraction of the petals that open with it
     float across_u, across_v; // the texture along it
 };
 constexpr u32 pool_pages_start = 8192; // 0.5 M blades, 10 MB; then sized by FitPool, up to DetailGPU::max_pool_pages
@@ -454,16 +454,9 @@ bool DetailGPU::CreatePetals()
                     d.across_v = by_v ? at(p.indices[i]) - middle : 0.f;
                 }
             }
-            const float share = std::max(p.area / area, EPS);
-            for (const u16 v : p.indices)
-            {
-                Vertex& d = vertices[base_vertex + v];
-                d.before = before;
-                d.share_inv = 1.f / share;
-            }
             indices.insert(indices.end(), p.indices.begin(), p.indices.end());
 
-            before += share;
+            before += p.area / std::max(area, EPS_S);
             if (n == 0)
                 m_petals[t].y = before;
             if (n + 1 == far_n)
@@ -473,6 +466,14 @@ bool DetailGPU::CreatePetals()
             }
             chosen.push_back(p.across);
             petals.erase(it);
+        }
+        // The petals of the far list open together, then the others: slowly, over most of the way to the camera, not one by one in a step each
+        for (u32 i = base_index; i < indices.size(); ++i)
+        {
+            Vertex& d = vertices[base_vertex + indices[i]];
+            const bool few = i - base_index < far_indices;
+            d.before = few ? 0.f : m_petals[t].z;
+            d.share_inv = 1.f / std::max(few ? m_petals[t].z : 1.f - m_petals[t].z, EPS);
         }
         m_petals[t].w = uv_area / std::max(area, EPS_S);
 
