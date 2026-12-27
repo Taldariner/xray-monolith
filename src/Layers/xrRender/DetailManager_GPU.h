@@ -38,9 +38,7 @@ public:
     static constexpr u32 tile_size = 16; // grass_gpu.h GG_TILE
     static constexpr u32 depth_element = 4; // details_gpu.s l_special: the shadow maps
 
-    // The petals (their area over the ground's) kept along the sight, grass_gpu_cull.cs: about 6 layers of grass, a petal covers 0.06 of its
-    // area among the others (tools/grass_petals: 24 models of a level with their texture); 0.3% of the ground shows through
-    static constexpr float petal_layers = 100.f;
+    static constexpr u32 cover_mips = 13, cover_rays = 4096; // grass_gpu.h GG_COVER_MIPS, GG_COVER_RAYS
 
     // The page record of the cull: first rank and the lists it goes to
     static constexpr u32 page_view = 1u << 31, page_shadow = 1u << 30;
@@ -226,16 +224,25 @@ private:
     ID3D11UnorderedAccessView* m_tiles_uav{};
     u32 m_tiles_w{}, m_tiles_h{};
 
-    ref_cs m_cs_gen, m_cs_cull, m_cs_tiles;
+    ref_cs m_cs_gen, m_cs_cover, m_cs_cull, m_cs_tiles;
 
     // The detail models by petals (CreatePetals)
     ID3D11Buffer* m_vb{};
+    ID3D11ShaderResourceView* m_vb_srv{};
     ID3D11Buffer* m_ib{};
+    ID3D11ShaderResourceView* m_ib_srv{};
     ref_declaration m_decl; // decl_gpu
-    Fvector4 m_petals[max_types]{}; // the area of the petals from the side at a scale of 1, the fraction of it in the first one, in the ones of the far list, -
+    // The area from the side at a scale of 1 per ray of m_cover, 0 until it is known; the fraction of the petals in the first one, in the ones
+    // of the far list; log2 of the texels per m (until x is known, the area of the texture in uv per m2)
+    Fvector4 m_petals[max_types]{};
+    ID3D11Buffer* m_cover{}; // grass_gpu_cover.cs: the rays that meet the model, per mip of its texture
+    ID3D11ShaderResourceView* m_cover_srv{};
+    ID3D11UnorderedAccessView* m_cover_uav{};
+    u32 m_covered{}; // the models done
 
     void Calc();
     void Prepare();
+    void Cover();
     static bool OutdoorVisible(light* L);
     static Fvector4 BendersBox();
 

@@ -14,6 +14,8 @@
 #define GG_CELL (GG_CLUSTER / 128.0)
 #define GG_TYPE_NONE 63 // no blade in the cell
 #define GG_TILE 16 // pixels per side of a tile of the occlusion depth (grass_gpu_tiles.cs)
+#define GG_COVER_MIPS 13 // grass_gpu_cover.cs: of a texture up to 4096
+#define GG_COVER_RAYS 4096
 #define GG_WIDEN 4.0 // beyond the near distance a blade stands for (d / near)^2 cells: wider as d / near, up to this
 
 // 20 bytes, DetailGPU::Blade

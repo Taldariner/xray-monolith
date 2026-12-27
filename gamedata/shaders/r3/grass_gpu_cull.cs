@@ -4,9 +4,10 @@
 //   (D0 / d)^2, to 0 at the radius. Near its own threshold (of the curve without the near cap, so the blades within D0 keep their size)
 //   a blade shrinks to 0: blades never pop.
 //   Petals: a blade is a bunch of separate quads. Far away the sight runs along the ground through many of them, one hiding another: of
-//   the petals only so many are kept as leave DetailGPU::petal_layers of them along the sight. The more layers (a dense, far, level
-//   field), the fewer are kept, one at least; a sparse one, a slope facing the camera or a model lying on the ground keeps all. The last
-//   petal kept narrows to nothing (deffer_grass_gpu.vs): nothing pops, and the ground does not show through.
+//   the petals only so many are kept as hide the ground: exp(-n) of it is seen through grass that covers it n times, less than a step of
+//   an 8-bit colour from n = ln 255 on. The denser the field and the lower the sight, the fewer are kept, one at least; a sparse one, a
+//   slope facing the camera or a model lying on the ground keeps all. The last petal kept narrows to nothing (deffer_grass_gpu.vs):
+//   nothing pops.
 //   Lists: the view (pages of the clusters in the frustum, the blades in it and not behind the geometry drawn so far: grass_gpu_tiles.cs;
 //   the ones of a few petals in the far list, from the other end of the same room) and the sun shadows (pages of the clusters in the last
 //   cascade with grass, seen or not): all of them, to 0 towards the cascade edges, so they never pop either.
@@ -21,7 +22,7 @@ cbuffer grass_gpu_cull
     float4 gg_eye; // camera position, detail models
     float4 gg_planes[6]; // view frustum: outside where dot(n, p) + d > r
     float4 gg_thin; // rank fraction drawn near, it times the near distance^2 (DetailGPU::Threshold), radius, 1 / fade width at the radius
-    float4 gg_cull_misc; // plane count, 1 / shrink width (fraction of the threshold), 1 / the near distance, petals along the sight
+    float4 gg_cull_misc; // plane count, 1 / shrink width (fraction of the threshold), 1 / the near distance, -
     float4x4 gg_vp; // the view-projection of the frame
     float4 gg_occ; // the screen in tiles (the last ones may be partial), the last tile in x, in y
     float4 gg_occ_depth; // tiles per unit of x / z, of y / z; the depth at z: .z + .w / z
@@ -29,14 +30,15 @@ cbuffer grass_gpu_cull
     float4 gg_shadow_box[2]; // x, y of the last cascade with grass over the fade width: dot(.xyz, p) + .w
     float4 gg_types[64]; // per detail model: bounding sphere centre height, radius (with the sway), scale at random 0, at random 1 (with r__detail_height)
     int4 gg_lists[GG_LIST_GROUPS * 64]; // base, capacity, -, -
-    float4 gg_petals[64]; // per detail model: the petal area of a typical blade from the side in a full field (m2 per m2 of ground), the
-                          // fraction of the petals in the first one, in the ones of the far list of 255 (DetailGPU::CreatePetals), -
+    float4 gg_petals[64]; // per detail model: the area of a typical blade from the side in a full field (m2 per m2 of ground) per ray of
+                          // gg_cover, the fraction of the petals in the first one, in the ones of the far list of 255, the mip at 1 m
 }
 
 StructuredBuffer<gg_blade> gg_pool : register(t0);
 StructuredBuffer<uint2> gg_pages : register(t1); // pool page, first rank | lists
 
 Texture2D<float> gg_tiles : register(t2); // grass_gpu_tiles.cs
+StructuredBuffer<uint> gg_cover : register(t3); // grass_gpu_cover.cs
 
 RWByteAddressBuffer gg_list : register(u0); // the instances of the lists (GG_INSTANCE)
 RWByteAddressBuffer gg_args : register(u1); // DrawIndexedInstancedIndirect args per list, 5 uints
@@ -87,10 +89,14 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
         const float fade = saturate((gg_thin.z - d) * gg_thin.w);
         const float T = gg_thin.y * fade / max(d2, 0.0001);
 
-        // The petals along the sight with all of them: per m2 of ground over the sine of the angle to it
+        // How many times the grass with all its petals covers the ground: its area, with the mip it is drawn with, per m2 of ground over
+        // the sine of the angle to it
         const float4 P = gg_petals[type];
-        const float field = min(T / gg_thin.x, 1.0) * gg_blade_density(b) * P.x * clamp(d * gg_cull_misc.z, 1.0, GG_WIDEN);
-        const float keep = gg_cull_misc.w * max(-dot(to, gg_unpack_normal(b.b)), 0.0) / max(field * d, 0.0001);
+        const float wide = clamp(d * gg_cull_misc.z, 1.0, GG_WIDEN);
+        const float mip = clamp(P.w + log2(d / wide), 0.0, GG_COVER_MIPS - 1.001);
+        const uint m = type * GG_COVER_MIPS + (uint)mip;
+        const float field = min(T / gg_thin.x, 1.0) * gg_blade_density(b) * P.x * lerp(gg_cover[m], gg_cover[m + 1], frac(mip)) * wide;
+        const float keep = log(255.0) * max(-dot(to, gg_unpack_normal(b.b)), 0.0) / max(field * d, 0.0001);
         petals = (uint)ceil(clamp(keep, P.y, 1.0) * 255.0);
         size_q = gg_size(T, r);
         if (page.y & GG_PAGE_SHADOW)

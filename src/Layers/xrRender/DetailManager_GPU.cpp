@@ -5,7 +5,6 @@
 #include "../../xrEngine/GameMtlLib.h"
 #include "../../xrEngine/IGame_Persistent.h"
 
-extern Fvector4 ps_ssfx_floravariation; // TEST
 namespace
 {
 // The vertices of a model (stream 0) and the blade from the list (stream 1, per instance: grass_gpu.h GG_INSTANCE); the
@@ -59,10 +58,10 @@ ID3D11Buffer* create_buffer(const u32 size, const u32 bind, const D3D11_USAGE us
     return buffer;
 }
 
-ID3D11ShaderResourceView* create_srv(ID3D11Buffer* buffer, const u32 elements)
+ID3D11ShaderResourceView* create_srv(ID3D11Buffer* buffer, const u32 elements, const DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN)
 {
     D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
-    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.Format = format;
     desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
     desc.Buffer.FirstElement = 0;
     desc.Buffer.NumElements = elements;
@@ -226,7 +225,7 @@ DetailGPU::DetailGPU(CDetailManager& dm)
     if (HW.FeatureLevel < D3D_FEATURE_LEVEL_11_0)
         return;
     // The last one: Screen Space Shaders, whose grass this is
-    for (LPCSTR file : {"grass_gpu_gen.cs", "grass_gpu_cull.cs", "grass_gpu_tiles.cs", "deffer_grass_gpu.vs", "screenspace_mvectors.h"})
+    for (LPCSTR file : {"grass_gpu_gen.cs", "grass_gpu_cover.cs", "grass_gpu_cull.cs", "grass_gpu_tiles.cs", "deffer_grass_gpu.vs", "screenspace_mvectors.h"})
     {
         if (!shader_exists(file))
         {
@@ -256,6 +255,7 @@ DetailGPU::DetailGPU(CDetailManager& dm)
     }
 
     m_cs_gen = DEV->_CreateCS("grass_gpu_gen");
+    m_cs_cover = DEV->_CreateCS("grass_gpu_cover");
     m_cs_cull = DEV->_CreateCS("grass_gpu_cull");
     m_cs_tiles = DEV->_CreateCS("grass_gpu_tiles");
 
@@ -295,8 +295,13 @@ DetailGPU::~DetailGPU()
     _RELEASE(m_tiles_srv);
     _RELEASE(m_tiles_uav);
     _RELEASE(m_tiles);
+    _RELEASE(m_vb_srv);
     _RELEASE(m_vb);
+    _RELEASE(m_ib_srv);
     _RELEASE(m_ib);
+    _RELEASE(m_cover_srv);
+    _RELEASE(m_cover_uav);
+    _RELEASE(m_cover);
     _RELEASE(m_pages_srv);
     _RELEASE(m_pages);
     _RELEASE(m_slots_in_srv);
@@ -361,7 +366,7 @@ bool DetailGPU::CreatePetals()
                 join(petal_of[object.indices[i]], petal_of[object.indices[i + k]]);
 
         xr_map<u16, Petal> petals;
-        float area{};
+        float area{}, uv_area{};
         for (u32 i = 0; i < object.number_indices; i += 3)
         {
             const u16* I = object.indices + i;
@@ -370,6 +375,7 @@ bool DetailGPU::CreatePetals()
             n.mknormal_non_normalized(V[I[0]].P, V[I[1]].P, V[I[2]].P);
             p.area += n.magnitude() * 0.5f;
             area += n.magnitude() * 0.5f;
+            uv_area += std::abs((V[I[1]].u - V[I[0]].u) * (V[I[2]].v - V[I[0]].v) - (V[I[2]].u - V[I[0]].u) * (V[I[1]].v - V[I[0]].v)) * 0.5f;
             p.normal.mad(n, p.normal.dotproduct(n) < 0.f ? -1.f : 1.f);
             p.indices.insert(p.indices.end(), I, I + 3);
         }
@@ -386,7 +392,7 @@ bool DetailGPU::CreatePetals()
         for (u32 v = 0; v < object.number_vertices; ++v)
             vertices.push_back({V[v].P, 0.f, V[v].u, V[v].v, {}, 0.f});
 
-        float before{}, side{}; // the area seen from the side: none of a petal lying on the ground
+        float before{};
         u32 far_indices{};
         xr_vector<Fvector> chosen;
         for (u32 n = 0; n < petals_n; ++n)
@@ -407,7 +413,6 @@ bool DetailGPU::CreatePetals()
                 hi = std::max(hi, V[v].P.dotproduct(p.across));
             }
             const float share = std::max(p.area / area, EPS);
-            side += _sqrt(_sqr(p.normal.x) + _sqr(p.normal.z)) * 0.5f;
             for (const u16 v : p.indices)
             {
                 Vertex& d = vertices[base_vertex + v];
@@ -428,7 +433,7 @@ bool DetailGPU::CreatePetals()
             chosen.push_back(p.across);
             petals.erase(it);
         }
-        m_petals[t].x = side;
+        m_petals[t].w = uv_area / std::max(area, EPS_S);
 
         // The indirect args with no instances (Cull: the first instance of each list, then the instance counts)
         for (u32 g = 0; g < list_groups; ++g)
@@ -440,9 +445,11 @@ bool DetailGPU::CreatePetals()
         }
     }
 
-    m_vb = create_buffer(vertices.size() * sizeof(Vertex), D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE, 0, 0, "grass vertices", vertices.data());
-    m_ib = create_buffer(indices.size() * sizeof(u16), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE, 0, 0, "grass indices", indices.data());
-    return m_vb && m_ib;
+    m_vb = create_buffer(vertices.size() * sizeof(Vertex), D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE, 0, 0, "grass vertices", vertices.data());
+    m_vb_srv = create_srv(m_vb, vertices.size() * sizeof(Vertex) / sizeof(float), DXGI_FORMAT_R32_FLOAT);
+    m_ib = create_buffer(indices.size() * sizeof(u16), D3D11_BIND_INDEX_BUFFER | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE, 0, 0, "grass indices", indices.data());
+    m_ib_srv = create_srv(m_ib, indices.size(), DXGI_FORMAT_R16_UINT);
+    return m_vb_srv && m_ib_srv && replace_structured(types * cover_mips, sizeof(u32), D3D11_USAGE_DEFAULT, "grass cover", m_cover, m_cover_srv, &m_cover_uav);
 }
 
 // The pool grows (from the worker thread, before any pass of the frame records a draw): the new pages are free, the old pool is copied
@@ -1238,6 +1245,31 @@ void DetailGPU::Prepare()
     unbind_cs();
 }
 
+// The area each detail model covers from the side (grass_gpu_cover.cs), once its texture is loaded: all its petals are kept until then
+void DetailGPU::Cover()
+{
+    for (; m_covered < m_dm.objects.size(); ++m_covered)
+    {
+        const CDetail& object = *m_dm.objects[m_covered];
+        CTexture& texture = *object.shader_gpu->E[depth_element]->passes[0]->T->front().second; // s_base: the only one of the PS
+        if (!texture.get_SRView())
+            break;
+
+        const Fbox& B = object.bv_bb;
+        const float half_width = _sqrt(_sqr(std::max(-B.min.x, B.max.x)) + _sqr(std::max(-B.min.z, B.max.z))), height = std::max(B.max.y, 0.f);
+        const u32* args = &m_args_cpu[m_covered * 5];
+        bind_cs(m_cs_cover, {m_vb_srv, m_ib_srv, texture.get_SRView()}, m_cover_uav);
+        RCache.set_c("gg_model", float(args[0]), float(args[2]), float(args[3]), float(m_covered * cover_mips));
+        RCache.set_c("gg_box", half_width, height, 0.f, 0.f);
+        RCache.Compute(cover_mips, 1, 1);
+        unbind_cs();
+
+        Fvector4& P = m_petals[m_covered];
+        P.x = 2.f * half_width * height / cover_rays;
+        P.w = 0.5f * std::log2(P.w * float(texture.get_Width()) * float(texture.get_Height()));
+    }
+}
+
 void DetailGPU::Cull()
 {
     {
@@ -1283,10 +1315,12 @@ void DetailGPU::Cull()
         m_tiles_h = tiles_h;
     }
 
+    Cover();
     upload(m_pages, m_vis_pages);
 
     Fvector4 types[max_types]{}, petals[max_types]{};
     u32 lists[max_lists][4]{};
+    const float mip = SSManager.GetMipLODBias() - std::log2(m_project._22 * 0.5f * float(height)); // of a texel per m at 1 m
     for (u32 t = 0; t < m_dm.objects.size(); ++t)
     {
         const CDetail& object = *m_dm.objects[t];
@@ -1294,7 +1328,8 @@ void DetailGPU::Cull()
                      object.m_fMaxScale * 0.9f * ps_current_detail_height);
         // The petals of a typical blade on every cell of the near density
         const float cells = m_near_fraction * float(cluster_ranks) / _sqr(cluster_size);
-        petals[t].set(m_petals[t].x * _sqr((types[t].z + types[t].w) * 0.5f) * cells, m_petals[t].y, std::ceil(m_petals[t].z * 255.f), 0.f);
+        const float scale = (types[t].z + types[t].w) * 0.5f;
+        petals[t].set(m_petals[t].x * _sqr(scale) * cells, m_petals[t].y, std::ceil(m_petals[t].z * 255.f), m_petals[t].w - std::log2(scale) + mip);
     }
     for (u32 l = 0; l < m_lists; ++l)
     {
@@ -1310,11 +1345,11 @@ void DetailGPU::Cull()
     unbind_cs();
 
     const Fmatrix& P = m_project;
-    bind_cs(m_cs_cull, {m_pool_srv, m_pages_srv, m_tiles_srv}, m_list_uav, m_args_uav);
+    bind_cs(m_cs_cull, {m_pool_srv, m_pages_srv, m_tiles_srv, m_cover_srv}, m_list_uav, m_args_uav);
     RCache.set_c("gg_eye", m_eye.x, m_eye.y, m_eye.z, float(m_dm.objects.size()));
     RCache.set_c_bytes(RCache.get_c("gg_planes"), m_planes, sizeof m_planes);
     RCache.set_c("gg_thin", m_near_fraction, m_near_fraction * _sqr(m_near), m_radius, m_fade_inv);
-    RCache.set_c("gg_cull_misc", float(m_planes_n), 1.f / shrink_width, 1.f / std::max(m_near, 1.f), petal_layers * ps_ssfx_floravariation.w * 20.f); // TEST
+    RCache.set_c("gg_cull_misc", float(m_planes_n), 1.f / shrink_width, 1.f / std::max(m_near, 1.f), 0.f);
     RCache.set_c("gg_vp", m_view_project);
     RCache.set_c("gg_occ", float(width) / tile_size, float(height) / tile_size, float(tiles_w - 1), float(tiles_h - 1));
     RCache.set_c("gg_occ_depth", P._11 * 0.5f * float(width) / tile_size, P._22 * 0.5f * float(height) / tile_size, P._33, P._43);

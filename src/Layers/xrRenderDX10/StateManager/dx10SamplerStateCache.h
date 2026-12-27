@@ -33,6 +33,7 @@ public:
 
 	void SetMaxAnisotropy(u32 uiMaxAniso);
 	void SetMipLODBias(float uiMipLODBias);
+	float GetMipLODBias() const { return m_uiMipLODBias; }
 
 	//	Marks all device sample as unused
 	void ResetDeviceState();
