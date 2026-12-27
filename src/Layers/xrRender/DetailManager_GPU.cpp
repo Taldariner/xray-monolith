@@ -13,6 +13,7 @@ D3DVERTEXELEMENT9 decl_gpu[]{
     {0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
     {0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
     {0, 24, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
+    {0, 40, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2},
     {1, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
     {1, 12, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 1},
     D3DDECL_END(),
@@ -22,8 +23,9 @@ struct Vertex // stream 0: deffer_grass_gpu.vs v_grass_gpu
     Fvector P;
     float before; // the fraction of the petals before its own
     float u, v;
-    Fvector across; // its petal: from the middle to the vertex
+    Fvector across; // along its petal from the middle to the vertex
     float share_inv; // 1 / the fraction of the petal
+    float across_u, across_v; // the texture along it
 };
 constexpr u32 pool_pages_start = 8192; // 0.5 M blades, 10 MB; then sized by FitPool, up to DetailGPU::max_pool_pages
 constexpr float shrink_width = 0.3f; // fraction of the density threshold over which a blade shrinks to 0
@@ -326,13 +328,13 @@ bool DetailGPU::CreateResources()
     m_tris_in_srv = create_srv(m_tris_in, max_gen_tris);
 
     m_decl = DEV->_CreateDecl(decl_gpu);
-    for (const u32 e : {3u, 4u})
+    for (const u32 e : {4u, 5u})
     {
         D3D11_INPUT_ELEMENT_DESC& d = m_decl->dx10_dcl_code[e];
         d.InputSlotClass = D3D11_INPUT_PER_INSTANCE_DATA;
         d.InstanceDataStepRate = 1;
     }
-    m_decl->dx10_dcl_code[4].Format = DXGI_FORMAT_R32G32_UINT;
+    m_decl->dx10_dcl_code[5].Format = DXGI_FORMAT_R32G32_UINT;
 
     return m_args_uav && m_slots_in_srv && m_tris_in_srv;
 }
@@ -390,7 +392,7 @@ bool DetailGPU::CreatePetals()
 
         const u32 base_vertex = vertices.size(), base_index = indices.size(), petals_n = petals.size(), far_n = (petals_n + 3) / 4;
         for (u32 v = 0; v < object.number_vertices; ++v)
-            vertices.push_back({V[v].P, 0.f, V[v].u, V[v].v, {}, 0.f});
+            vertices.push_back({V[v].P, 0.f, V[v].u, V[v].v, {}, 0.f, 0.f, 0.f});
 
         float before{};
         u32 far_indices{};
@@ -406,18 +408,57 @@ bool DetailGPU::CreatePetals()
             const auto it = std::max_element(petals.begin(), petals.end(), [&](const auto& a, const auto& b) { return rank(a.second) < rank(b.second); });
             const Petal& p = it->second;
 
-            float lo = flt_max, hi = -flt_max;
-            for (const u16 v : p.indices)
+            // The point of it that holds a point of the texture (the triangle nearest to it)
+            const auto surface = [&](const float u, const float v) {
+                Fvector at{};
+                float inside = -flt_max;
+                for (u32 i = 0; i < p.indices.size(); i += 3)
+                {
+                    const auto &a = V[p.indices[i]], &b = V[p.indices[i + 1]], &c = V[p.indices[i + 2]];
+                    const float bu = b.u - a.u, bv = b.v - a.v, cu = c.u - a.u, cv = c.v - a.v, det = bu * cv - cu * bv;
+                    if (det == 0.f)
+                        continue;
+                    const float kb = ((u - a.u) * cv - cu * (v - a.v)) / det, kc = (bu * (v - a.v) - (u - a.u) * bv) / det, ka = 1.f - kb - kc;
+                    if (const float m = std::min({ka, kb, kc}); m > inside)
+                    {
+                        inside = m;
+                        at.mul(a.P, ka).mad(b.P, kb).mad(c.P, kc);
+                    }
+                }
+                return at;
+            };
+            // It is cut along the axis of the texture that lies flatter: a vertex goes along its row to the point of the petal at the middle
+            float flattest = 2.f; // the rise over the length, at most 1
+            for (const bool by_v : {false, true})
             {
-                lo = std::min(lo, V[v].P.dotproduct(p.across));
-                hi = std::max(hi, V[v].P.dotproduct(p.across));
+                const auto at = [&](const u16 v) { return by_v ? V[v].v : V[v].u; };
+                const auto [lo, hi] = std::minmax_element(p.indices.begin(), p.indices.end(), [&](const u16 a, const u16 b) { return at(a) < at(b); });
+                const float middle = (at(*lo) + at(*hi)) * 0.5f;
+                xr_vector<Fvector> across;
+                float rise{}, length{};
+                for (const u16 v : p.indices)
+                {
+                    Fvector& to = across.emplace_back();
+                    to.sub(V[v].P, by_v ? surface(V[v].u, middle) : surface(middle, V[v].v));
+                    rise += std::abs(to.y);
+                    length += to.magnitude();
+                }
+                if (rise >= flattest * length)
+                    continue;
+                flattest = rise / length;
+                for (u32 i = 0; i < p.indices.size(); ++i)
+                {
+                    Vertex& d = vertices[base_vertex + p.indices[i]];
+                    d.across = across[i];
+                    d.across_u = by_v ? 0.f : at(p.indices[i]) - middle;
+                    d.across_v = by_v ? at(p.indices[i]) - middle : 0.f;
+                }
             }
             const float share = std::max(p.area / area, EPS);
             for (const u16 v : p.indices)
             {
                 Vertex& d = vertices[base_vertex + v];
                 d.before = before;
-                d.across.mul(p.across, V[v].P.dotproduct(p.across) - (lo + hi) * 0.5f);
                 d.share_inv = 1.f / share;
             }
             indices.insert(indices.end(), p.indices.begin(), p.indices.end());

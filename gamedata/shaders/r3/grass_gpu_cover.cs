@@ -11,7 +11,7 @@ cbuffer grass_gpu_cover
     float4 gg_box; // half width, height above the ground, -, -
 }
 
-Buffer<float> gg_vertices : register(t0); // DetailManager_GPU.cpp Vertex: 10 floats
+Buffer<float> gg_vertices : register(t0); // DetailManager_GPU.cpp Vertex: 12 floats
 Buffer<uint> gg_indices : register(t1);
 Texture2D gg_base : register(t2);
 
@@ -48,7 +48,7 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
             float2 p[3], uv[3];
             for (uint j = 0; j < 3; ++j)
             {
-                const uint v = (gg_indices[(uint)gg_model.y + i + j] + (uint)gg_model.z) * 10;
+                const uint v = (gg_indices[(uint)gg_model.y + i + j] + (uint)gg_model.z) * 12;
                 p[j] = float2(gg_vertices[v] * c + gg_vertices[v + 2] * s, gg_vertices[v + 1]) - ray;
                 uv[j] = float2(gg_vertices[v + 4], gg_vertices[v + 5]);
             }

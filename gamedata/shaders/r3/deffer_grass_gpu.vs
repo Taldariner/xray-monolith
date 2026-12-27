@@ -32,6 +32,7 @@ struct v_grass_gpu
 	float4 pos : POSITION; // the vertex of the model; the fraction of the petals before its own (DetailGPU::CreatePetals)
 	float2 tc : TEXCOORD0;
 	float4 petal : TEXCOORD1; // across its petal from the middle to the vertex; 1 / the fraction of the petal
+	float2 petal_tc : TEXCOORD2; // the texture along it
 	float3 b_pos : COLOR0; // the instance (GG_INSTANCE): the ground point
 	uint2 b_data : COLOR1; // hemi, sun, yaw, petals kept, scale (of gg_draw.z); the ground normal
 };
@@ -89,9 +90,12 @@ v2p_grass_gpu main(v_grass_gpu v)
 {
 	float scale = gg_draw.z * float(v.b_data.x >> 22) * (1.0 / 1023.0);
 
-	// The petals past the kept fraction are narrowed to nothing, the last one kept to its part of it
+	// The petals past the kept fraction are cut to nothing, the last one kept to its part of it around the middle: the texture stays where it
+	// was, the stalks appear one by one and never move
 	const float kept = float((v.b_data.x >> 14) & 255) * (1.0 / 255.0);
-	const float3 shape = v.pos.xyz + v.petal.xyz * (saturate((kept - v.pos.w) * v.petal.w) - 1.0);
+	const float cut = saturate((kept - v.pos.w) * v.petal.w) - 1.0;
+	const float3 shape = v.pos.xyz + v.petal.xyz * cut;
+	const float2 tc = v.tc + v.petal_tc * cut;
 
 	// The shadows of a light: the fade of CDetailManager::hw_Render_dump; out of its range a point, nothing drawn
 	if (gg_light.w > 0)
@@ -130,7 +134,7 @@ v2p_grass_gpu main(v_grass_gpu v)
 
 	v2p_grass_gpu O;
 #ifdef GG_DEPTH
-	O.tcdh = v.tc;
+	O.tcdh = tc;
 	O.hpos = mul(m_WVP, float4(pos, 1));
 #else
 	// The previous frame: its wind, the bend of this one (the engine keeps no benders of the previous frame)
@@ -148,7 +152,7 @@ v2p_grass_gpu main(v_grass_gpu v)
 	const float3 N = mul((float3x3)m_WV, waving ? n : lerp(normalize(local + float3(0, 0.75, 0)), v.pos.xyz, 0.25));
 
 	O = (v2p_grass_gpu)0;
-	O.tcdh = float4(v.tc, hemi, sun);
+	O.tcdh = float4(tc, hemi, sun);
 	O.position = float4(mul(m_WV, float4(pos, 1)).xyz, hemi);
 	// Opaque: the blades thin out instead. The heading of the blade (xy), its angle and lean: for deffer_grass.ps of the mods that light by them
 	const float2 heading = normalize(X.xz);
