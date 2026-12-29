@@ -162,7 +162,7 @@ v2p_grass_gpu main(v_grass_gpu v)
 	O.M3 = float3(phi, 2.5 + 0.5 * sin(phi * 3.0), N.z);
 
 	// Free - Free - Color Hash - Height
-	O.sss_extra = float4(0, 0, hash12(floor((P.xz + X.xx * wide * 2.0f) * ssfx_floravariation.y)), H);
+	O.sss_extra = float4(0, 0, hash12(floor((v.b_pos.xz + X.xx * 2.0f) * ssfx_floravariation.y)), H);
 
 	// Values to calc motion vectors
 	O.hpos = mul(m_WVP, float4(pos, 1));
