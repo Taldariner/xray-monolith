@@ -31,9 +31,9 @@ constexpr u32 pool_pages_start = 8192; // 0.5 M blades, 10 MB; then sized by Fit
 constexpr float shrink_width = 0.3f; // fraction of the density threshold over which a blade shrinks to 0
 constexpr u32 pool_reserve = 4 * DetailGPU::cluster_pages; // free pages; with fewer the clusters keep only what they need
 constexpr float radius_fade = 0.2f; // fraction of the radius over which the density goes to 0
-// Fraction of the half size of the cascade over which the density of the sun shadows goes to 0: as the engine fades the last cascade
-// (accum_sun_cascade2.ps, smoothstep over a tenth of its map on each side)
-constexpr float shadow_fade = 0.2f;
+// Fraction of the way from the camera to the edge of the cascade over which the density of the sun shadows goes to 0: all of them in the near
+// half. By the way from the camera, not to the nearest edge: the camera stands on one, the shadows at its feet would fade too
+constexpr float shadow_fade = 0.5f;
 constexpr u32 fit_frames = 16; // FitPool: the radius gathered over this many frames
 constexpr float far_check = 200.f; // m: blocks out of sight farther than this are checked for missing ranks every 16th frame
 constexpr float gen_ahead = 16.f; // m: a cluster gets the ranks it needs this much closer, fewer appends when the camera runs
@@ -780,19 +780,28 @@ void DetailGPU::SunCascades(const bool sun)
         return;
 
     const Fmatrix& M = RImplementation.m_sun_cascades[iCeil(ps_ssfx_grass_shadows.x) - 1].cull_xform;
-    constexpr float k = 1.f / shadow_fade;
-    m_shadow_box[0].set(M._11 * k, M._21 * k, M._31 * k, M._41 * k);
-    m_shadow_box[1].set(M._12 * k, M._22 * k, M._32 * k, M._42 * k);
+    const Fvector4 rows[]{{M._11, M._21, M._31, M._41}, {M._12, M._22, M._32, M._42}};
+    for (u32 i = 0; i < 2; ++i)
+    {
+        const Fvector4& r = rows[i];
+        const float at = r.x * m_eye.x + r.y * m_eye.y + r.z * m_eye.z + r.w; // the camera: often on an edge, the cascade lies ahead of it
+        const float to_max = std::max(1.f - at, EPS_L), to_min = std::max(1.f + at, EPS_L), k = 1.f / (shadow_fade * to_max);
+        m_shadow_box[i].set(r.x * k, r.y * k, r.z * k, -to_max / to_min);
+    }
 }
 
-// The box nearest to the cascade centre (the Chebyshev distance in its x, y), as grass_gpu_cull.cs: > 0 in the cascade, at most 1
+// The point of the box nearest to the camera on the way to the cascade edges, as grass_gpu_cull.cs: > 0 in the cascade, at most 1
 float DetailGPU::ShadowFade(const Fbox& box) const
 {
     Fvector c, h;
     box.get_CD(c, h);
+    c.sub(m_eye);
     float edge{};
     for (const Fvector4& r : m_shadow_box)
-        edge = std::max(edge, std::abs(r.x * c.x + r.y * c.y + r.z * c.z + r.w) - std::abs(r.x * h.x) - std::abs(r.y * h.y) - std::abs(r.z * h.z));
+    {
+        const float at = r.x * c.x + r.y * c.y + r.z * c.z, reach = std::abs(r.x * h.x) + std::abs(r.y * h.y) + std::abs(r.z * h.z);
+        edge = std::max({edge, at - reach, (at + reach) * r.w});
+    }
     return std::clamp(1.f / shadow_fade - edge, 0.f, 1.f);
 }
 

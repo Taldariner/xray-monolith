@@ -26,8 +26,8 @@ cbuffer grass_gpu_cull
     float4x4 gg_vp; // the view-projection of the frame
     float4 gg_occ; // the screen in tiles (the last ones may be partial), the last tile in x, in y
     float4 gg_occ_depth; // tiles per unit of x / z, of y / z; the depth at z: .z + .w / z
-    float4 gg_shadow; // 1 / the fade width of the sun shadows, their threshold: no blade shrinks before the fades, -, -
-    float4 gg_shadow_box[2]; // x, y of the last cascade with grass over the fade width: dot(.xyz, p) + .w
+    float4 gg_shadow; // 1 / the fade width of the sun shadows (of the way from the camera to the cascade edge), their threshold: no blade shrinks before the fades, -, -
+    float4 gg_shadow_box[2]; // x, y of the last cascade with grass from the camera, 1 / the fade width at the edge ahead; .w: times it, the edge behind
     float4 gg_types[64]; // per detail model: bounding sphere centre height, radius (with the sway), scale at random 0, at random 1 (with r__detail_height)
     int4 gg_lists[GG_LIST_GROUPS * 64]; // base, capacity, -, -
     float4 gg_petals[64]; // per detail model: the area of a typical blade from the side in a full field (m2 per m2 of ground) per ray of
@@ -100,9 +100,9 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
         size_q = gg_size(T, r);
         if (page.y & GG_PAGE_SHADOW)
         {
-            const float4 at = float4(b.pos, 1);
-            const float edge = max(abs(dot(gg_shadow_box[0], at)), abs(dot(gg_shadow_box[1], at)));
-            size_shadow = gg_size(gg_shadow.y * fade * saturate(gg_shadow.x - edge), r);
+            const float2 at = float2(dot(gg_shadow_box[0].xyz, to), dot(gg_shadow_box[1].xyz, to));
+            const float2 edge = max(at, at * float2(gg_shadow_box[0].w, gg_shadow_box[1].w));
+            size_shadow = gg_size(gg_shadow.y * fade * saturate(gg_shadow.x - max(edge.x, edge.y)), r);
         }
     }
 

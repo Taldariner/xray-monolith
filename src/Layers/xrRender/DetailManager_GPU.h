@@ -160,7 +160,7 @@ private:
     Fvector4 m_planes[6]{};
     u32 m_planes_n{};
     xr_task_group m_calc_task;
-    // The sun shadows (SunCascades): x, y of the last cascade with grass over the fade width, dot(.xyz, p) + .w; false: no grass in them
+    // The sun shadows (SunCascades): grass_gpu_cull.cs gg_shadow_box; false: no grass in them
     Fvector4 m_shadow_box[2]{};
     bool m_shadows{};
 
