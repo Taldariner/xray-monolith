@@ -75,8 +75,7 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
     GroupMemoryBarrierWithGroupSync();
 
     const uint2 page = gg_pages[group.x];
-    const uint index = page.x * GG_PAGE + tid;
-    const gg_blade b = gg_pool[index];
+    const gg_blade b = gg_pool[page.x * GG_PAGE + tid];
     const uint type = gg_blade_type(b);
     const float3 to = b.pos - gg_eye.xyz;
     const float d2 = dot(to, to), d = sqrt(d2);

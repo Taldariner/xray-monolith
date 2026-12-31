@@ -84,12 +84,14 @@ void main(uint tid : SV_GroupThreadID, uint3 group : SV_GroupID)
         const float density = gg_fill(lerp(lerp(a.x, a.y, f.x), lerp(a.z, a.w, f.x), f.y), gg_gen_job.w, gg_still, ids[i]);
         const float r_pick = gg_rand(seed);
         if (ids[i] != GG_TYPE_NONE)
-            total = max(total, density);
-        if (ids[i] != GG_TYPE_NONE && r_density < density)
         {
-            chosen += 1.0;
-            if (r_pick * chosen < 1.0)
-                type = ids[i];
+            total = max(total, density);
+            if (r_density < density)
+            {
+                chosen += 1.0;
+                if (r_pick * chosen < 1.0)
+                    type = ids[i];
+            }
         }
     }
 
