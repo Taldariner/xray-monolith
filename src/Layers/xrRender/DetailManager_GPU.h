@@ -11,8 +11,7 @@
 // distance (pages of 64 blades), more are appended when the camera comes closer, the far ones freed.
 //
 // The sun shadows have their own lists: the blades in the last cascade with grass (ssfx_grass_shadows.x) of the frame before, seen or
-// not, all of them (as the engine draws its grass there), to 0 towards the edges of the cascade (ShadowFade). Their clusters hold
-// all their ranks (ShadowPages).
+// not, as dense as the grass itself at their distance, to 0 towards the edges of the cascade (ShadowFade).
 
 #include "DetailManager.h"
 
@@ -171,7 +170,7 @@ private:
     float m_radius{}, m_fade_inv{};
     float m_near{};
     float m_near_target{};
-    xr_vector<float> m_fit_d; // FitPool: the distance of every cluster in the radius, gen_ahead closer, 0 in the sun shadows (gathered over fit_frames)
+    xr_vector<float> m_fit_d; // FitPool: the distance of every cluster in the radius, gen_ahead closer (gathered over fit_frames)
     u32 m_fit_phase{};
     u32 m_trim_cursor{}; // TrimResidents: the next resident, a part of them per frame
     Fvector m_trim_eye{}; // the camera and the density of the round (the needs of the clusters)

@@ -20,7 +20,7 @@ int grass_align;
 
 cbuffer grass_gpu_draw
 {
-	float4 gg_draw; // 1: no waving, 1 / the near distance (0: no widening), the
+	float4 gg_draw; // 1: no waving, 1 / the near distance, the
 	                // model's largest scale (with r__detail_height), -
 	float4 gg_draw_eye; // the camera of the cull, -
 	float4 gg_light; // shadow of a light: its position, squared range (w <= 0: no light)

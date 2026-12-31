@@ -721,7 +721,7 @@ void DetailGPU::FitPool(const float R)
                         continue;
                     const float d = distance_to_box(m_eye, C.box);
                     if (d < R)
-                        m_fit_d.push_back(m_shadows && ShadowFade(C.box) > 0.f ? 0.f : std::max(d - gen_ahead, 0.f)); // the sun shadows: all the ranks
+                        m_fit_d.push_back(std::max(d - gen_ahead, 0.f));
                 }
             }
         }
@@ -807,7 +807,7 @@ float DetailGPU::ShadowFade(const Fbox& box) const
 
 u32 DetailGPU::ShadowPages(const Fbox& box, const float dist) const
 {
-    return m_shadows ? pages_of(std::min(Threshold(dist, flt_max) * ShadowFade(box) / (1.f - shrink_width), m_near_fraction)) : 0;
+    return pages_of(Threshold(dist, m_near) * std::min(ShadowFade(box) / (1.f - shrink_width), 1.f));
 }
 
 void DetailGPU::FreePages(Resident& r, const u32 keep)
@@ -859,7 +859,7 @@ void DetailGPU::TrimResidents(const float R)
         const u32 i = m_trim_cursor;
         Resident& r = m_residents[i];
         const float d = distance_to_box(m_eye, m_clusters[r.cluster].box);
-        const u32 need = d > R * 1.1f ? 0 : std::max(PagesAhead(d), ShadowPages(m_clusters[r.cluster].box, d));
+        const u32 need = d > R * 1.1f ? 0 : PagesAhead(d);
         if (r.pages_n > (pressed ? need : need + need / 2 + 1) || need == 0)
             FreePages(r, need);
         if (!r.pages_n)
@@ -1119,7 +1119,7 @@ void DetailGPU::Calc()
                             continue;
 
                         const u32 need = PagesNeeded(d), shadow = in_shadow ? ShadowPages(C.box, d) : 0;
-                        if (std::max(need, shadow) > (C.resident == u32(-1) ? 0 : m_residents[C.resident].pages_n))
+                        if (need > (C.resident == u32(-1) ? 0 : m_residents[C.resident].pages_n))
                             m_wanted.emplace_back(d, id);
 
                         u32 mask = block_mask;
@@ -1164,7 +1164,7 @@ void DetailGPU::Calc()
         {
             Cluster& C = m_clusters[g.cluster];
             const float d = distance_to_box(m_eye, C.box);
-            const u32 need = d < R ? std::max(PagesAhead(d), ShadowPages(C.box, d)) : 0;
+            const u32 need = d < R ? PagesAhead(d) : 0;
             if (need <= (C.resident == u32(-1) ? 0 : m_residents[C.resident].pages_n))
                 continue;
 
@@ -1190,7 +1190,7 @@ void DetailGPU::Calc()
         {
             const auto [d, id] = m_wanted[i];
             const Cluster& C = m_clusters[id];
-            if (std::max(PagesNeeded(d), ShadowPages(C.box, d)) > (C.resident == u32(-1) ? 0 : m_residents[C.resident].pages_n))
+            if (PagesNeeded(d) > (C.resident == u32(-1) ? 0 : m_residents[C.resident].pages_n))
                 m_ground_request.push_back(id);
         }
         if (!m_ground_request.empty())
@@ -1477,7 +1477,7 @@ void DetailGPU::Render(light* L)
             }
         }
 
-        RCache.set_c(c_draw, still ? 1.f : 0.f, sun ? 0.f : 1.f / std::max(m_near, 1.f),
+        RCache.set_c(c_draw, still ? 1.f : 0.f, 1.f / std::max(m_near, 1.f),
                      object.m_fMaxScale * 0.9f * ps_current_detail_height, 0.f);
         RCache.set_Format(&*m_decl);
         RCache.set_Vertices(m_vb, sizeof(Vertex));
