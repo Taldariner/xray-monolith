@@ -53,6 +53,35 @@ public:
     virtual void _BCL RemoveSeqFrame(pureFrame* f) = 0;
 };
 
+// TEST BUILD ONLY. -background: the engine never takes the focus, never clips the cursor, its window is off the screens
+inline bool IsBackgroundMode()
+{
+    static const bool background = strstr(GetCommandLineA(), "-background") != nullptr;
+    return background;
+}
+inline BOOL bg_ClipCursor(const RECT* r)
+{
+    return IsBackgroundMode() ? TRUE : ClipCursor(r);
+}
+inline BOOL bg_SetForegroundWindow(HWND w)
+{
+    return IsBackgroundMode() ? TRUE : SetForegroundWindow(w);
+}
+inline HWND bg_SetActiveWindow(HWND w)
+{
+    return IsBackgroundMode() ? w : SetActiveWindow(w);
+}
+inline BOOL bg_SetWindowPos(HWND wnd, HWND after, int x, int y, int w, int h, UINT flags)
+{
+    if (!IsBackgroundMode())
+        return SetWindowPos(wnd, after, x, y, w, h, flags);
+    return SetWindowPos(wnd, HWND_BOTTOM, GetSystemMetrics(SM_XVIRTUALSCREEN) - w - 100, GetSystemMetrics(SM_YVIRTUALSCREEN), w, h, flags | SWP_NOACTIVATE);
+}
+#define ClipCursor bg_ClipCursor
+#define SetForegroundWindow bg_SetForegroundWindow
+#define SetActiveWindow bg_SetActiveWindow
+#define SetWindowPos bg_SetWindowPos
+
 class ENGINE_API CRenderDeviceData
 {
 public:

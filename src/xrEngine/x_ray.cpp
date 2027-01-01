@@ -1063,10 +1063,10 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 #endif // DEDICATED_SERVER
 
     // Title window
-    logoWindow = CreateDialog(GetModuleHandle(NULL), MAKEINTRESOURCE(IDD_STARTUP), 0, logDlgProc);
+    logoWindow = IsBackgroundMode() ? NULL : CreateDialog(GetModuleHandle(NULL), MAKEINTRESOURCE(IDD_STARTUP), 0, logDlgProc);
 
     HWND logoPicture = GetDlgItem(logoWindow, IDC_STATIC_LOGO);
-    RECT logoRect;
+    RECT logoRect{};
     GetWindowRect(logoPicture, &logoRect);
     int splashW = logoRect.right - logoRect.left;
     int splashH = logoRect.bottom - logoRect.top;
