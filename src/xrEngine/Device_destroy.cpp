@@ -130,7 +130,7 @@ void CRenderDevice::Reset(bool precache)
         GetMonitorResolution(w, h);
         GetMonitorPosition(monX, monY);
         SetWindowLongPtr(Device.m_hWnd, GWL_STYLE, WS_VISIBLE | WS_POPUP);
-        SetWindowPos(Device.m_hWnd, HWND_TOP, monX, monY, w, h, SWP_FRAMECHANGED);
+        bg_SetWindowPos(Device.m_hWnd, HWND_TOP, monX, monY, w, h, SWP_FRAMECHANGED);
     }
 
 #ifndef DEDICATED_SERVER

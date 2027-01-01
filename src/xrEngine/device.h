@@ -80,7 +80,6 @@ inline BOOL bg_SetWindowPos(HWND wnd, HWND after, int x, int y, int w, int h, UI
 #define ClipCursor bg_ClipCursor
 #define SetForegroundWindow bg_SetForegroundWindow
 #define SetActiveWindow bg_SetActiveWindow
-#define SetWindowPos bg_SetWindowPos
 
 class ENGINE_API CRenderDeviceData
 {

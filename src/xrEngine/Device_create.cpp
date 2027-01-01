@@ -202,7 +202,7 @@ PROTECT_API void CRenderDevice::Create()
     }
 
     SetWindowLongPtr(m_hWnd, GWL_STYLE, style);
-    SetWindowPos(m_hWnd, HWND_TOP, monX, monY, w, h, SWP_FRAMECHANGED);
+    bg_SetWindowPos(m_hWnd, HWND_TOP, monX, monY, w, h, SWP_FRAMECHANGED);
 
     Statistic = xr_new<CStats>();
 #ifdef DEBUG

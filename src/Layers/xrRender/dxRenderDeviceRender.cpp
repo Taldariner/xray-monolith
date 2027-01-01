@@ -822,7 +822,7 @@ static void FinalizeMonitorGeometry(const MONITORINFO& mi, HWND hWnd,
         wx = monX;
         wy = monY;
     }
-    SetWindowPos(hWnd, HWND_TOP, wx, wy, ww, wh,
+    bg_SetWindowPos(hWnd, HWND_TOP, wx, wy, ww, wh,
                  SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_DRAWFRAME);
 }
 

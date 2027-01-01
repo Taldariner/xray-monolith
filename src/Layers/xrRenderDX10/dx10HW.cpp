@@ -1273,7 +1273,7 @@ void CHW::updateWindowProps(HWND m_hWnd)
                     (monW + res_width) / 2,
                     (monH + res_height) / 2);
 
-            SetWindowPos(m_hWnd,
+            bg_SetWindowPos(m_hWnd,
                          HWND_NOTOPMOST,
                          monX + m_rcWindowBounds.left,
                          monY + m_rcWindowBounds.top,
