@@ -229,9 +229,9 @@ DetailGPU::DetailGPU(CDetailManager& dm)
     : m_dm(dm), m_eye(dm.m_detail_camera_position)
 {
     // The grass of Screen Space Shaders
-    if (HW.FeatureLevel < D3D_FEATURE_LEVEL_11_0 || !RImplementation.o.ssfx_motionvectors)
+    if (HW.FeatureLevel < D3D_FEATURE_LEVEL_11_0 || !RImplementation.o.ssfx_motionvectors || RImplementation.o.dx10_msaa)
     {
-        Msg("! [%s] no Direct3D 11.0 or no Screen Space Shaders: the CPU grass", __FUNCTION__);
+        Msg("! [%s] no Direct3D 11.0, no Screen Space Shaders or MSAA is on: the CPU grass", __FUNCTION__);
         return;
     }
     for (LPCSTR file : {"grass_gpu_gen.cs", "grass_gpu_cover.cs", "grass_gpu_cull.cs", "grass_gpu_tiles.cs", "deffer_grass_gpu.vs", "deffer_grass_gpu_depth.vs",
