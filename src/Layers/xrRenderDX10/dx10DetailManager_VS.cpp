@@ -215,7 +215,7 @@ void CDetailManager::SelectGPU()
     if (!dtSlots)
         return;
 
-    const bool on = ps_r__grass_gpu && !RImplementation.o.dx10_msaa;
+    const bool on = ps_r__grass_gpu;
     if (on && !m_gpu)
         m_gpu = xr_new<DetailGPU>(*this);
     const bool active = on && m_gpu->ok();
