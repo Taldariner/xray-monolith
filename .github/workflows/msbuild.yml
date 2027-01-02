@@ -177,7 +177,7 @@ jobs:
 
     strategy:
       matrix:
-        buildconf: ["DX11", "DX11-AVX"] # fork build
+        buildconf: ["DX11", "DX11-AVX", "DX10"] # fork build
 
     steps:
     - name: Configure Pagefile

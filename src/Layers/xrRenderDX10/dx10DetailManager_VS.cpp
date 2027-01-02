@@ -267,11 +267,21 @@ bool CDetailManager::CanBindTexturesAsync() const
     if (m_gpu_active)
         return m_gpu->CanBindTexturesAsync();
 
-    // Each model binds its own shader
-    return std::all_of(objects.begin(), objects.end(), [](const CDetail* object)
-                       {
-                           return can_bind_async(object->shader->E[0]) && can_bind_async(object->shader->E[1]);
-                       });
+    // Each model binds its own shader.
+    for (u32 lod = 0; lod < 2; ++lod)
+    {
+        const ShaderElement* checked = nullptr;
+        for (const CDetail* object : objects)
+        {
+            const auto& element = object->shader->E[lod];
+            if (checked && element._get() == checked)
+                continue;
+            if (!can_bind_async(element))
+                return false;
+            checked = element._get();
+        }
+    }
+    return true;
 }
 
 bool CDetailManager::PrepareFrame()
